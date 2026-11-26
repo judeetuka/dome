@@ -157,14 +157,24 @@ fn fetch(url: &str, destination: &str) -> Result<usize, String> {
 
     let mut body = response.into_body();
     let mut reader = body.as_reader();
-    let mut file = std::fs::File::create(destination)
-        .map_err(|error| format!("cannot create {destination}: {error}"))?;
 
-    let bytes = std::io::copy(&mut reader, &mut file)
-        .map_err(|error| format!("cannot write {destination}: {error}"))?;
+    // "-" means standard output, which is how a script pipes an installer into a shell.
+    let bytes = if destination == "-" {
+        let mut out = std::io::stdout().lock();
+        std::io::copy(&mut reader, &mut out)
+            .map_err(|error| format!("cannot write stdout: {error}"))?
+    } else {
+        let mut file = std::fs::File::create(destination)
+            .map_err(|error| format!("cannot create {destination}: {error}"))?;
 
-    file.flush()
-        .map_err(|error| format!("cannot flush {destination}: {error}"))?;
+        let bytes = std::io::copy(&mut reader, &mut file)
+            .map_err(|error| format!("cannot write {destination}: {error}"))?;
+
+        file.flush()
+            .map_err(|error| format!("cannot flush {destination}: {error}"))?;
+
+        bytes
+    };
 
     Ok(bytes as usize)
 }

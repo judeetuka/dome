@@ -216,11 +216,33 @@ fn run_bootstrap() {
         }
     }
     // The installer is a shell script, so it runs with the shell that is part of the image.
-    match std::process::Command::new("/bin/sh")
-        .arg("/run/installer")
-        .status()
+    //
+    // Its output is captured rather than inherited: a script's own words are the only useful
+    // report when it exits with a number, and the console is the one channel a chamber cannot be
+    // relied on to have.
+    let log = std::fs::File::create("/tmp/installer.log").ok();
+    let mut command = std::process::Command::new("/bin/sh");
+    command.arg("/run/installer");
+    command.env("PATH", "/bin:/usr/bin");
+
+    if let Some(log) = log.as_ref()
+        && let (Ok(out), Ok(err)) = (log.try_clone(), log.try_clone())
     {
-        Ok(status) => say(&format!("installer finished: {status}")),
+        command.stdout(out);
+        command.stderr(err);
+    }
+
+    match command.status() {
+        Ok(status) => {
+            say(&format!("installer finished: {status}"));
+
+            if let Ok(text) = std::fs::read_to_string("/tmp/installer.log") {
+                let tail: Vec<&str> = text.lines().rev().take(8).collect();
+                let summary = tail.into_iter().rev().collect::<Vec<_>>().join("; ");
+                let short: String = summary.chars().take(700).collect();
+                say(&format!("installer said: {short}"));
+            }
+        }
         Err(error) => say(&format!("cannot run /bin/sh: {error}")),
     }
 

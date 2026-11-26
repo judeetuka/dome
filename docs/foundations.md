@@ -131,6 +131,17 @@ Measured on this host, both built from source with `musl-gcc` and no distributio
 | **bash 5.2.37** | **1.32 MB** | `--without-bash-malloc`, needs `-std=gnu89` on GCC 16 |
 | busybox 1.36.1 `ash` | 2.53 MB | defconfig; brings applets a foundation should not have |
 
+A shell is not a distribution. Bash brings its own builtins and nothing else: no @@date@@, no
+@@awk@@, no @@tar@@. A vendor installer that reaches for those will fail in a foundation that
+has only a shell, and the temptation is to add BusyBox for its applets. That was tried and
+reverted: BusyBox is a small distribution, and a foundation that carries one has stopped being
+a foundation.
+
+The consequence is a design rule: **the chamber installs with Dome's own tooling, not with a
+vendor's shell script.** Fetching is @@dome-fetch@@; unpacking and placing files is Dome's work
+too. A vendor script is arbitrary code from the network, and running it to install a binary is a
+larger attack surface than fetching that binary and unpacking it.
+
 Bash is the default because the installers are written for it. Only a **static** shell is accepted:
 a dynamic one would need the host's C library inside the chamber, which is the dependency that makes
 an image host-specific. The image gets `/bin/bash` and `/bin/sh` as a symlink, because a shell
