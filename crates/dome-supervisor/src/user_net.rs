@@ -120,6 +120,12 @@ impl TcpRelay for SocketRelay {
     }
 
     fn poll(&mut self, flow: Flow) -> Option<Vec<u8>> {
+        let debug = std::env::var("DOME_NET_DEBUG").is_ok();
+        let debug_flow = flow;
+
+        if debug {
+            eprintln!("relay-debug poll {}:{}", flow.remote_port, flow.guest_port);
+        }
         let connection = self.connections.get_mut(&flow)?;
 
         let mut buffer = vec![0u8; 16 * 1024];
@@ -131,6 +137,11 @@ impl TcpRelay for SocketRelay {
             }
             Ok(read) => {
                 buffer.truncate(read);
+
+                if debug {
+                    eprintln!("relay-debug read {read} bytes for {debug_flow:?}");
+                }
+
                 Some(buffer)
             }
             Err(error) if error.kind() == ErrorKind::WouldBlock => None,
@@ -215,6 +226,18 @@ impl NetworkBackend for UserNetBackend {
 
     fn transmit(&mut self, frame: &[u8]) {
         let debug = std::env::var("DOME_NET_DEBUG").is_ok();
+
+        // A compact decode of IPv4 TCP traffic: ports, flags and length say whether a connection
+        // is opening, carrying data or being torn down, which is otherwise invisible.
+        if debug && frame.len() >= 34 && frame[12..14] == [0x08, 0x00] && frame[23] == 6 {
+            let source = u16::from_be_bytes([frame[34], frame[35]]);
+            let destination = u16::from_be_bytes([frame[36], frame[37]]);
+            let flags = frame[47];
+            eprintln!(
+                "tcp-debug {source} -> {destination} flags {flags:#04x} {} bytes",
+                frame.len() - 34
+            );
+        }
 
         match self.net.handle(frame) {
             dome_net::nat::Disposition::Reply(frames) => {

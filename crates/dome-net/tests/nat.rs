@@ -347,8 +347,27 @@ fn an_accepted_connection_is_acknowledged_and_then_relayed() {
         payload: data.to_bytes(GUEST_ADDRESS, REMOTE),
     });
 
-    assert_eq!(net.handle(&frame), Disposition::Drop);
+    // The bytes are relayed and acknowledged. Staying silent here is what makes a sender
+    // retransmit until it gives up, so the acknowledgement is part of the contract, not a detail.
+    let Disposition::Reply(frames) = net.handle(&frame) else {
+        panic!("no acknowledgement for relayed data");
+    };
+
+    let reply = EthernetFrame::parse(&frames[0]).expect("frame");
+    let packet = Ipv4Packet::parse(&reply.payload).expect("packet");
+    let segment = TcpSegment::parse(&packet.payload).expect("tcp");
+
+    assert_eq!(segment.flags, tcp_flags::ACK);
+    assert_eq!(
+        segment.acknowledgement,
+        101 + b"GET /".len() as u32,
+        "the acknowledgement covers the bytes that were relayed"
+    );
     assert_eq!(net.open_flows(), 1);
+
+    // The segment carries the sequence the handshake agreed on, so the relay sees a stream rather
+    // than a series of unrelated payloads.
+    assert_eq!(segment.sequence, 2, "this side's next byte after the SYN");
 }
 
 #[test]

@@ -121,6 +121,13 @@ fn run_bootstrap() {
         return;
     };
 
+    // A place to put what is fetched. A chamber has no distribution, so nothing creates /run for
+    // it; a missing directory here reads as a failed download.
+    if let Err(error) = std::fs::create_dir_all("/run") {
+        say(&format!("cannot create /run: {error}"));
+        return;
+    }
+
     say(&format!("fetching {url}"));
 
     // A tty write from userspace needs the serial transmitter interrupt, and the engine does not
@@ -180,6 +187,15 @@ fn run_bootstrap() {
                 }
 
                 std::thread::sleep(std::time::Duration::from_millis(400));
+            }
+
+            // The whole trace, once the child is gone: a streaming window shows the beginning of a
+            // story and the ending is usually the part that matters.
+            if let Ok(trace) = std::fs::read_to_string("/tmp/dome-fetch.trace") {
+                let tail: Vec<&str> = trace.lines().rev().take(6).collect();
+                let summary = tail.into_iter().rev().collect::<Vec<_>>().join("; ");
+                let short: String = summary.chars().take(600).collect();
+                say(&format!("the fetcher finished: {short}"));
             }
 
             match finished {

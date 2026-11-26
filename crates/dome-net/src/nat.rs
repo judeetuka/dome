@@ -22,6 +22,16 @@ use crate::packets::{
 };
 
 /// The address the guest is told it has.
+/// The sequence after 'bytes' more bytes, which is what this side acknowledges next.
+fn self_acknowledge(acknowledge: u32, bytes: usize) -> u32 {
+    acknowledge.wrapping_add(bytes as u32)
+}
+
+/// The largest payload one segment carries.
+///
+/// A frame has to fit the link: 1500 bytes of Ethernet, less the IPv4 and TCP headers. The guest
+/// discards anything larger, and a discarded segment is not an error it can report.
+const MSS: usize = 1460;
 pub const GUEST_ADDRESS: Ipv4Address = Ipv4Address([10, 0, 2, 15]);
 /// The address the guest is told its router has.
 pub const GATEWAY_ADDRESS: Ipv4Address = Ipv4Address([10, 0, 2, 2]);
@@ -352,10 +362,74 @@ impl<R: TcpRelay, D: DnsResolver> UserNet<R, D> {
         };
 
         if !segment.payload.is_empty() {
-            // The guest is telling us how much it sent; that is how this side knows what to
-            // acknowledge next.
-            state.acknowledge = segment.sequence.wrapping_add(segment.payload.len() as u32);
-            self.relay.send(flow, &segment.payload);
+            // A retransmission is not new data. Forwarding it twice puts the same bytes into a
+            // stream twice, and the peer's parser reads them as corruption: a TLS handshake that
+            // fails with a version alert is a duplicated ClientHello, not a version problem.
+            //
+            // Bytes before the next expected sequence are already sent, so only the part beyond it
+            // is forwarded.
+            let already = state.acknowledge.wrapping_sub(segment.sequence) as usize;
+
+            if already < segment.payload.len() {
+                let fresh = &segment.payload[already..];
+                state.acknowledge = self_acknowledge(state.acknowledge, fresh.len());
+                self.relay.send(flow, fresh);
+            }
+
+            // Every segment is acknowledged, including one that carried nothing new. A receiver
+            // that stays silent makes the sender retransmit until it gives up, which is how a
+            // connection that worked once can then stall and close.
+            let acknowledgement = state.acknowledge;
+            let sequence = state.send_sequence;
+            let remote = flow.remote_address;
+
+            return Disposition::Reply(vec![
+                self.to_guest(
+                    GUEST_ADDRESS,
+                    remote,
+                    PROTOCOL_TCP,
+                    TcpSegment {
+                        source_port: flow.remote_port,
+                        destination_port: flow.guest_port,
+                        sequence,
+                        acknowledgement,
+                        flags: tcp_flags::ACK,
+                        window: 65535,
+                        payload: Vec::new(),
+                    }
+                    .to_bytes(remote, GUEST_ADDRESS),
+                ),
+            ]);
+        }
+
+        if segment.flags & tcp_flags::FIN != 0 {
+            // The guest is closing. Acknowledge the sequence number the FIN occupies, or it keeps
+            // asking.
+            state.acknowledge = state.acknowledge.wrapping_add(1);
+
+            let acknowledgement = state.acknowledge;
+            let sequence = state.send_sequence;
+            let remote = flow.remote_address;
+
+            self.relay.close(flow);
+
+            return Disposition::Reply(vec![
+                self.to_guest(
+                    GUEST_ADDRESS,
+                    remote,
+                    PROTOCOL_TCP,
+                    TcpSegment {
+                        source_port: flow.remote_port,
+                        destination_port: flow.guest_port,
+                        sequence,
+                        acknowledgement,
+                        flags: tcp_flags::ACK,
+                        window: 65535,
+                        payload: Vec::new(),
+                    }
+                    .to_bytes(remote, GUEST_ADDRESS),
+                ),
+            ]);
         }
 
         if segment.flags & (tcp_flags::FIN | tcp_flags::RST) != 0 {
@@ -388,20 +462,34 @@ impl<R: TcpRelay, D: DnsResolver> UserNet<R, D> {
                 continue;
             };
 
-            let segment = TcpSegment {
-                source_port: flow.remote_port,
-                destination_port: flow.guest_port,
-                sequence: state.send_sequence,
-                acknowledgement: state.acknowledge,
-                flags: tcp_flags::ACK | tcp_flags::PSH,
-                window: 65535,
-                payload: data.clone(),
-            };
+            // One read can be larger than a link's worth of bytes, and a segment larger than the
+            // MTU is one the guest cannot take: it is dropped without a word, the peer never
+            // acknowledges it, and the connection simply stops. Split the read into payloads that
+            // fit, each carrying the sequence the previous one ended on.
+            let acknowledgement = state.acknowledge;
+            let mut sequence = state.send_sequence;
+            let mut segments = Vec::new();
 
-            state.send_sequence = state.send_sequence.wrapping_add(data.len() as u32);
+            for chunk in data.chunks(MSS) {
+                segments.push(TcpSegment {
+                    source_port: flow.remote_port,
+                    destination_port: flow.guest_port,
+                    sequence,
+                    acknowledgement,
+                    flags: tcp_flags::ACK | tcp_flags::PSH,
+                    window: 65535,
+                    payload: chunk.to_vec(),
+                });
 
-            let bytes = segment.to_bytes(flow.remote_address, GUEST_ADDRESS);
-            frames.push(self.to_guest(GUEST_ADDRESS, flow.remote_address, PROTOCOL_TCP, bytes));
+                sequence = sequence.wrapping_add(chunk.len() as u32);
+            }
+
+            state.send_sequence = sequence;
+
+            for segment in segments {
+                let bytes = segment.to_bytes(flow.remote_address, GUEST_ADDRESS);
+                frames.push(self.to_guest(GUEST_ADDRESS, flow.remote_address, PROTOCOL_TCP, bytes));
+            }
         }
 
         frames

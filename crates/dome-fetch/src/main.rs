@@ -12,22 +12,28 @@ use std::io::Write;
 fn main() {
     eprintln!("dome-fetch: starting");
 
-    // A raw question to the resolver, so "the network is broken" and "the resolver library is
-    // broken" cannot be confused: this sends the bytes itself and reports what came back.
+    // A raw question to the resolver, so a network that does not work and a resolver library that
+    // does not work cannot be confused for one another.
     if std::env::args().any(|argument| argument == "--dns-probe") {
         probe_dns();
-        return;
+        std::process::exit(0);
     }
+
     let mut args = std::env::args().skip(1);
     let (Some(url), Some(destination)) = (args.next(), args.next()) else {
         eprintln!("usage: dome-fetch <url> <destination>");
         std::process::exit(2);
     };
 
+    // A failure is recorded as well as printed: a chamber cannot be relied on to have a console.
     match fetch(&url, &destination) {
-        Ok(bytes) => println!("fetched {bytes} bytes from {url}"),
+        Ok(bytes) => {
+            eprintln!("dome-fetch: wrote {bytes} bytes to {destination}");
+            trace_to_file(&format!("wrote {bytes} bytes to {destination}"));
+        }
         Err(error) => {
-            eprintln!("cannot fetch {url}: {error}");
+            eprintln!("dome-fetch: {error}");
+            trace_to_file(&format!("fetch failed: {error}"));
             std::process::exit(1);
         }
     }

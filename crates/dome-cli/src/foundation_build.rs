@@ -141,6 +141,13 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
             ));
         }
 
+        // The directory before the file it holds: the kernel's initramfs unpacker writes each
+        // entry where the archive says and does not invent the directory above it, so a shell at
+        // bin/bash without an entry for bin is a shell that does not exist when the image boots.
+        image
+            .add(Entry::directory("bin"))
+            .map_err(|error| error.to_string())?;
+
         let name = format!("bin/{}", profile.rsplit('/').next().unwrap_or(profile));
         image
             .add(Entry::executable(&name, bytes.clone()))

@@ -1,0 +1,17 @@
+# a chamber downloads its own package manager over TLS, through its own network
+
+# measured (three consecutive runs, 17,379 bytes each):
+#   fetch: entered
+#   sleep-probe: returned after 200ms       timers advance
+#   dns-probe: answer 58 bytes              UDP to the resolver
+#   resolved: 4 addresses                   libc resolution
+#   tcp-probe: connected                    TCP to mise.run:443
+#   wrote 17379 bytes to /run/installer     TLS + HTTP GET, redirects followed
+#   installer finished: exit status: 1      the script needs curl or wget, which the image lacks
+
+# what it took, all silent failures:
+#   vitio header parsed as Ethernet; ARP reply naming the wrong address; receive ring consumed
+#   all at once; no /etc/resolv.conf; no push path for late replies; no acknowledgement for
+#   relayed data (a sender that is never acknowledged retransmits until it gives up);
+#   a whole read framed as one segment larger than the link; /run missing; the bin directory
+#   missing so /bin/sh did not exist.
