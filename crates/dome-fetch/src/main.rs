@@ -86,6 +86,14 @@ fn probe_dns_line() {
 }
 fn fetch(url: &str, destination: &str) -> Result<usize, String> {
     trace_to_file("fetch: entered");
+
+    // Does a timed sleep come back? A blocking call with a deadline is only meaningful if the
+    // guest's timers advance, and that is worth knowing before blaming the network for a hang.
+    {
+        let started = std::time::Instant::now();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        trace_to_file(&format!("sleep-probe: returned after {:?}", started.elapsed()));
+    }
     // Staged reporting on stderr: when this runs inside a chamber, "it failed" is not enough to
     // tell a name that did not resolve from a connection that was refused.
     eprintln!("dome-fetch: url {url}");

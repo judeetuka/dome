@@ -37,3 +37,15 @@
 #   timer interrupt, so a syscall with a timeout has nothing to wake it.
 # next step: prove whether the guest receives timer interrupts at all (a sleep in userspace that
 # must return), then wire the LAPIC timer path if it does not.
+# ruled out, with evidence:
+#   guest timers work. The fetcher sleeps 200ms on entry and then reaches 'resolved' at 1.87s,
+#   so a signed deadline does return and time advances in the guest.
+
+# narrowed to:
+#   the SYN never reaches the device. The engine logs every frame it is given and every doorbell
+#   it services; the count never includes a SYN, while the guest's connect(2) does not return.
+#   That is what a queued packet looks like: the kernel has not handed it to the device, so the
+#   question is the guest's own view of its route and neighbour table at that moment.
+
+# next step: snapshot /proc/net/arp, /proc/net/route and /proc/net/tcp inside the guest immediately
+# before and after the connect, through the same file trace.
