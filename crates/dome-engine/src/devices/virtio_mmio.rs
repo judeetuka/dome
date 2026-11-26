@@ -136,7 +136,9 @@ pub trait VirtioBackend {
     fn write_config(&mut self, offset: u64, data: &[u8]);
 
     /// Hand over anything the device has waiting, without the guest asking.
-    fn poll(&mut self, _memory: &crate::memory::GuestMemory) {}
+    fn poll(&mut self, _memory: &crate::memory::GuestMemory) -> bool {
+        false
+    }
 
     /// The driver rang the doorbell for a queue. Returns whether an interrupt is owed.
     ///
@@ -447,10 +449,19 @@ impl<B: VirtioBackend + 'static> Device for VirtioMmio<B> {
         self.interrupt_status != 0
     }
 
-    fn poll(&mut self, memory: &crate::memory::GuestMemory) {
-        if self.status & status::DRIVER_OK != 0 {
-            self.backend.poll(memory);
+    fn poll(&mut self, memory: &crate::memory::GuestMemory) -> bool {
+        if self.status & status::DRIVER_OK == 0 {
+            return false;
         }
+
+        let delivered = self.backend.poll(memory);
+        if delivered {
+            // A buffer the guest did not ask about has to ring the doorbell on its behalf, or the
+            // guest sleeps through the reply it is waiting for.
+            self.interrupt_status |= interrupt::USED_BUFFER;
+        }
+
+        delivered
     }
 
     fn service_doorbell(&mut self, queue: u16, memory: &crate::memory::GuestMemory) {

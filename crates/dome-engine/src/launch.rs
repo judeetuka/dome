@@ -128,6 +128,8 @@ pub struct ExitCounts {
     pub shutdown: u64,
     /// Everything else: device access and MMIO.
     pub continue_count: u64,
+    /// Times a device delivered input the guest had not asked for.
+    pub pushed: u64,
 }
 
 /// The interrupt number virtio devices are announced with.
@@ -335,7 +337,9 @@ impl LinuxEngine {
                     counts.halted += 1;
 
                     // A halted guest is waiting for something, and the network may be it.
-                    io.poll(&memory);
+                    if io.poll(&memory) {
+                        counts.pushed += 1;
+                    }
                     if let Some(line) = interrupt_line.as_mut() {
                         line.service(io.interrupt_pending());
                     }
@@ -357,7 +361,9 @@ impl LinuxEngine {
 
                     // A reply can arrive between two of the guest's own accesses, so the devices
                     // are offered the chance to deliver one on every pass, not only on a doorbell.
-                    io.poll(&memory);
+                    if io.poll(&memory) {
+                        counts.pushed += 1;
+                    }
                     // A write may have rung a doorbell; only this loop has the memory a device
                     // needs to act on it.
                     io.service_pending(&memory);
@@ -399,8 +405,8 @@ impl LinuxEngine {
 
         if std::env::var("DOME_EXIT_STATS").is_ok() {
             eprintln!(
-                "dome: vcpu exits: halt={} shutdown={} other={}",
-                counts.halted, counts.shutdown, counts.continue_count
+                "dome: vcpu exits: halt={} shutdown={} other={} pushed={}",
+                counts.halted, counts.shutdown, counts.continue_count, counts.pushed
             );
         }
 

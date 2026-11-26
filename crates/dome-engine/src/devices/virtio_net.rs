@@ -131,34 +131,26 @@ impl<B: NetworkBackend> VirtioNet<B> {
     }
 
     /// Fill buffers the guest offered with frames from the network.
-    fn fill_receive(&mut self, state: QueueState, memory: &GuestMemory) {
+    fn fill_receive(&mut self, state: QueueState, memory: &GuestMemory) -> usize {
+        let mut delivered = 0;
+
         loop {
             let (available_index, entries) =
                 available_entries(memory, state, self.rx_last_available);
             let Some(head) = entries.first().copied() else {
-                if std::env::var("DOME_NET_DEBUG").is_ok() {
-                    eprintln!(
-                        "rx-debug empty available={available_index} seen={}",
-                        self.rx_last_available
-                    );
-                }
-                return;
+                let _ = available_index;
+                return delivered;
             };
 
             let Some(frame) = self.backend.receive() else {
-                if std::env::var("DOME_NET_DEBUG").is_ok() {
-                    eprintln!("rx-debug nothing to deliver head={head}");
-                }
-                return;
+                let _ = head;
+                return delivered;
             };
 
             // The buffer must be able to hold the frame, or the frame is dropped: writing a
             // frame larger than the buffer would write past what the guest offered.
             let Some(buffer) = descriptor(memory, state, head) else {
-                if std::env::var("DOME_NET_DEBUG").is_ok() {
-                    eprintln!("rx-debug no descriptor for head={head}");
-                }
-                return;
+                return delivered;
             };
 
             // Room for the header the driver expects in front of the frame.
@@ -186,7 +178,7 @@ impl<B: NetworkBackend> VirtioNet<B> {
                 .write_slice(&packet, GuestAddress(buffer.address))
                 .is_err()
             {
-                return;
+                return delivered;
             }
 
             // Advance by exactly one buffer. Advancing to the ring's index instead marks every
@@ -196,12 +188,13 @@ impl<B: NetworkBackend> VirtioNet<B> {
             self.rx_last_available = self.rx_last_available.wrapping_add(1);
             let _ = available_index;
             self.rx_used = push_used(memory, state, self.rx_used, head, total as u32);
+            delivered += 1;
         }
     }
 }
 
 impl<B: NetworkBackend> VirtioNet<B> {
-    /// Hand over anything the network has waiting.
+    /// Hand over anything the network has waiting (used by the trait implementation).
     ///
     /// A reply arrives some time after the request that caused it: the guest has no reason to ring
     /// the receive queue again, so without a push the answer sits in the backend until the next
@@ -216,6 +209,13 @@ impl<B: NetworkBackend> VirtioNet<B> {
 impl<B: NetworkBackend> VirtioBackend for VirtioNet<B> {
     fn device_id(&self) -> u32 {
         DEVICE_ID
+    }
+
+    fn poll(&mut self, memory: &GuestMemory) -> bool {
+        match self.rx_state {
+            Some(state) => self.fill_receive(state, memory) > 0,
+            None => false,
+        }
     }
 
     fn device_features(&self) -> u64 {
@@ -255,12 +255,12 @@ impl<B: NetworkBackend> VirtioBackend for VirtioNet<B> {
                 // Whatever the network said in reply goes into the buffers the driver already
                 // offered. The driver will not ring the receive doorbell for this.
                 if let Some(rx) = self.rx_state {
-                    self.fill_receive(rx, memory);
+                    let _ = self.fill_receive(rx, memory);
                 }
             }
             RX_QUEUE => {
                 self.rx_state = Some(state);
-                self.fill_receive(state, memory);
+                let _ = self.fill_receive(state, memory);
             }
             _ => return false,
         }

@@ -28,7 +28,10 @@ pub trait Device {
     ///
     /// Most devices are reactive: they answer when the guest touches them. A network is not,
     /// because a reply arrives on its own schedule and the guest has already offered its buffers.
-    fn poll(&mut self, _memory: &GuestMemory) {}
+    /// Returns whether anything was delivered.
+    fn poll(&mut self, _memory: &GuestMemory) -> bool {
+        false
+    }
 
     /// The memory-mapped window this device occupies.
     fn mmio_range(&self) -> (u64, u64);
@@ -106,10 +109,14 @@ impl DeviceSet {
     }
 
     /// Let every device push what it has waiting.
-    pub fn poll(&mut self, memory: &GuestMemory) {
+    pub fn poll(&mut self, memory: &GuestMemory) -> bool {
+        let mut delivered = false;
+
         for device in self.devices.iter_mut() {
-            device.poll(memory);
+            delivered |= device.poll(memory);
         }
+
+        delivered
     }
 
     /// Service every doorbell rung since the last call.
@@ -301,8 +308,9 @@ pub struct ChamberIo {
 
 impl ChamberIo {
     /// Push device input, which is the only way a reply that arrives later reaches the guest.
-    pub fn poll(&mut self, memory: &GuestMemory) {
-        self.devices.poll(memory);
+    /// Returns whether anything was delivered, so the caller can raise the interrupt.
+    pub fn poll(&mut self, memory: &GuestMemory) -> bool {
+        self.devices.poll(memory)
     }
 
     /// Record one access, when asked to.

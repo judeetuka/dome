@@ -60,3 +60,12 @@
 # transmits, because a reply arrives on its own schedule. That was necessary for the handshake
 # to get this far, and the next question is whether the relay's flow survives the probe's socket
 # closing, since the probe opens and drops a connection immediately before the real one.
+# the push path is now complete in the engine:
+#   Device::poll returns whether anything was delivered; the virtio transport raises its used-
+#   buffer interrupt when it did; ChamberIo::poll forwards it; the run loop calls it on every exit
+#   and while the guest is halted, and counts the pushes (DOME_EXIT_STATS prints them).
+
+# still open, and the honest shape of it:
+#   the guest resolves (4 addresses), connects (tcp-probe: connected), and then the TLS exchange
+#   does not begin. The next measurement is whether the guest's SECOND connection - the one ureq
+#   makes after the probe's socket is dropped - transmits a ClientHello at all.
