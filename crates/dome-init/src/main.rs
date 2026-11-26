@@ -151,6 +151,14 @@ fn run_bootstrap() {
 
     let fetched = command.status();
 
+    // One line, read back from the file the child wrote: a tty needs an interrupt and the kernel
+    // log is rate limited, so the child's diagnostics are collected rather than streamed.
+    if let Ok(trace) = std::fs::read_to_string("/tmp/dome-fetch.trace") {
+        let summary: String = trace.lines().collect::<Vec<_>>().join("; ");
+        let short: String = summary.chars().take(300).collect();
+        say(&format!("fetcher said: {short}"));
+    }
+
     match fetched {
         Ok(status) if status.success() => {}
         Ok(status) => {

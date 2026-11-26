@@ -136,22 +136,42 @@ impl<B: NetworkBackend> VirtioNet<B> {
             let (available_index, entries) =
                 available_entries(memory, state, self.rx_last_available);
             let Some(head) = entries.first().copied() else {
+                if std::env::var("DOME_NET_DEBUG").is_ok() {
+                    eprintln!(
+                        "rx-debug empty available={available_index} seen={}",
+                        self.rx_last_available
+                    );
+                }
                 return;
             };
 
             let Some(frame) = self.backend.receive() else {
+                if std::env::var("DOME_NET_DEBUG").is_ok() {
+                    eprintln!("rx-debug nothing to deliver head={head}");
+                }
                 return;
             };
 
             // The buffer must be able to hold the frame, or the frame is dropped: writing a
             // frame larger than the buffer would write past what the guest offered.
             let Some(buffer) = descriptor(memory, state, head) else {
+                if std::env::var("DOME_NET_DEBUG").is_ok() {
+                    eprintln!("rx-debug no descriptor for head={head}");
+                }
                 return;
             };
 
             // Room for the header the driver expects in front of the frame.
             let total = VIRTIO_NET_HDR_LEN + frame.len();
             if total > buffer.length as usize {
+                if std::env::var("DOME_NET_DEBUG").is_ok() {
+                    eprintln!("rx-debug frame {total} does not fit in {}", buffer.length);
+                }
+
+                // The buffer is consumed and the frame is dropped: a buffer that is skipped but
+                // not retired is offered again forever.
+                self.rx_last_available = self.rx_last_available.wrapping_add(1);
+                self.rx_used = push_used(memory, state, self.rx_used, head, 0);
                 continue;
             }
 
@@ -169,7 +189,12 @@ impl<B: NetworkBackend> VirtioNet<B> {
                 return;
             }
 
-            self.rx_last_available = available_index;
+            // Advance by exactly one buffer. Advancing to the ring's index instead marks every
+            // buffer the guest offered as consumed, so the first frame of a boot is delivered and
+            // every reply after it is dropped - which looked like a network that answered ARP and
+            // nothing else.
+            self.rx_last_available = self.rx_last_available.wrapping_add(1);
+            let _ = available_index;
             self.rx_used = push_used(memory, state, self.rx_used, head, total as u32);
         }
     }
@@ -203,6 +228,13 @@ impl<B: NetworkBackend> VirtioBackend for VirtioNet<B> {
     }
 
     fn notify(&mut self, queue: u16, state: QueueState, memory: &GuestMemory) -> bool {
+        if std::env::var("DOME_NET_DEBUG").is_ok() {
+            eprintln!(
+                "rx-debug notify queue={queue} ready={} known_rx={}",
+                state.ready,
+                self.rx_state.is_some()
+            );
+        }
         match queue {
             TX_QUEUE => {
                 self.drain_transmit(state, memory);

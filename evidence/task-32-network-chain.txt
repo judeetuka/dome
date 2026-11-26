@@ -1,0 +1,27 @@
+# why a chamber could not reach the network: five separate faults, each silent
+
+# 1. the virtio header was read as the Ethernet header
+#    every TX frame begins with a 12-byte virtio_net_hdr; parsing from 0 made every packet an
+#    unknown ethertype and the device dropped it without a word.
+# 2. an ARP reply named the wrong address
+#    asked 'who has 10.0.2.3?' the engine answered with 10.0.2.2. The kernel discards a reply
+#    that answers a different question, so the guest retried ARP forever and sent no DNS.
+# 3. the receive ring was consumed all at once
+#    after delivering one frame the device advanced the available index to the end of the ring,
+#    marking 255 offered buffers consumed. The first packet of a boot arrived; every reply after
+#    it was dropped. Buffers are now retired one at a time.
+# 4. foundations had no /etc/resolv.conf
+#    DNS went to 127.0.0.1, nothing left the machine, and the only symptom was a five second
+#    pause followed by 'cannot resolve'.
+# 5. guest output had no working channel
+#    a tty write needs the serial transmitter interrupt, which the engine does not deliver, and
+#    /dev/kmsg is rate limited (10 messages). Diagnostics are now written to a file and read back
+#    once, which is neither.
+
+# measured, after the fixes:
+#   dome-fetch: resolved mise.run            (DNS through the user-mode resolver)
+#   TCP SYN to 203.x:443 arrives, and is classified as flags 0x11 (FIN|ACK) for an unknown flow
+
+# next question, stated so it can be answered rather than guessed:
+#   why does the guest's first segment to port 443 arrive with FIN|ACK set and no matching flow?
+#   capture one full frame (not the first 42 bytes) and decode it byte by byte.

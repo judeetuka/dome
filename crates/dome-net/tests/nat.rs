@@ -95,6 +95,25 @@ fn network(allow: bool, answer: Option<Vec<u8>>) -> UserNet<RecordingRelay, Fake
 }
 
 #[test]
+fn a_reply_names_the_address_that_was_asked_about() {
+    // The resolver is a second address on the same virtual wire. Answering its request with the
+    // gateway's address is not a small mistake: the kernel discards a reply that answers a
+    // different question, so the guest retries ARP forever, never sends its DNS query, and the
+    // only symptom is a name that will not resolve.
+    let mut net = network(true, None);
+    let Disposition::Reply(frames) = net.handle(&arp_request(RESOLVER_ADDRESS)) else {
+        panic!("no reply to an ARP request for the resolver");
+    };
+
+    let frame = EthernetFrame::parse(&frames[0]).expect("frame");
+    assert_eq!(&frame.payload[6..8], &[0, 2], "the operation is a reply");
+    assert_eq!(
+        &frame.payload[14..18],
+        &RESOLVER_ADDRESS.0,
+        "the sender address must be the one that was asked about"
+    );
+}
+#[test]
 fn the_guest_learns_the_routers_mac_address() {
     let mut net = network(true, None);
     let Disposition::Reply(frames) = net.handle(&arp_request(GATEWAY_ADDRESS)) else {
@@ -151,6 +170,57 @@ fn ping_comes_back() {
     assert_eq!(packet.source, GATEWAY_ADDRESS);
 }
 
+#[test]
+fn the_dns_reply_is_a_valid_datagram() {
+    // A reply the guest cannot validate is worse than no reply: the kernel drops it without a
+    // word and the resolver simply times out. The checksums are the part that decides that, so
+    // they are checked here rather than assumed.
+    let mut net = network(true, Some(vec![1, 2, 3, 4]));
+
+    let query = UdpDatagram {
+        source_port: 40000,
+        destination_port: 53,
+        payload: b"query".to_vec(),
+    };
+
+    let frame = ip_frame(Ipv4Packet {
+        source: GUEST_ADDRESS,
+        destination: RESOLVER_ADDRESS,
+        protocol: PROTOCOL_UDP,
+        ttl: 64,
+        identification: 0,
+        dont_fragment: true,
+        payload: query.to_bytes(GUEST_ADDRESS, RESOLVER_ADDRESS),
+    });
+
+    let Disposition::Reply(frames) = net.handle(&frame) else {
+        panic!("no reply to a DNS query");
+    };
+
+    let reply = EthernetFrame::parse(&frames[0]).expect("frame");
+    let packet = Ipv4Packet::parse(&reply.payload).expect("ipv4");
+    assert_eq!(packet.source, RESOLVER_ADDRESS);
+    assert_eq!(packet.destination, GUEST_ADDRESS);
+    assert_eq!(
+        dome_net::packets::checksum(&reply.payload[..20]),
+        0,
+        "the header checksum must sum to zero"
+    );
+
+    let answer = UdpDatagram::parse(&packet.payload).expect("udp");
+    assert_eq!(answer.source_port, 53);
+    assert_eq!(answer.destination_port, 40000);
+    assert_eq!(
+        dome_net::packets::transport_checksum(
+            RESOLVER_ADDRESS,
+            GUEST_ADDRESS,
+            PROTOCOL_UDP,
+            &packet.payload,
+        ),
+        0,
+        "the UDP checksum must sum to zero"
+    );
+}
 #[test]
 fn a_name_is_resolved_by_the_engine() {
     let mut net = network(true, Some(vec![1, 2, 3, 4]));

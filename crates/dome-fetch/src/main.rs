@@ -33,10 +33,63 @@ fn main() {
     }
 }
 
+/// Record a line where it cannot be lost.
+///
+/// A tty write needs a transmitter interrupt, and a kernel-log write is rate limited; a file is
+/// neither. The parent reads this and reports it once, so diagnostics survive both.
+fn trace_to_file(line: &str) {
+    use std::io::Write;
+
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("/tmp/dome-fetch.trace")
+    {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+/// One short line about a raw UDP question to the resolver.
+fn probe_dns_line() {
+    use std::net::{SocketAddr, UdpSocket};
+
+    let mut query = vec![
+        0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    for label in "mise.run".split('.') {
+        query.push(label.len() as u8);
+        query.extend_from_slice(label.as_bytes());
+    }
+    query.extend_from_slice(&[0x00, 0x00, 0x01, 0x00, 0x01]);
+
+    let Ok(socket) = UdpSocket::bind("0.0.0.0:0") else {
+        eprintln!("dns-probe: cannot bind");
+        return;
+    };
+    let _ = socket.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+    let resolver: SocketAddr = "10.0.2.3:53".parse().expect("resolver");
+
+    let outcome = match socket.send_to(&query, resolver) {
+        Ok(_) => {
+            let mut answer = [0u8; 512];
+            match socket.recv_from(&mut answer) {
+                Ok((read, _)) => format!("answer {read} bytes"),
+                Err(error) => format!("no answer ({error})"),
+            }
+        }
+        Err(error) => format!("send failed ({error})"),
+    };
+
+    // One line, because the kernel log is rate limited and a dropped diagnostic is worse than none.
+    eprintln!("dns-probe: {outcome}");
+    trace_to_file(&format!("dns-probe: {outcome}"));
+}
 fn fetch(url: &str, destination: &str) -> Result<usize, String> {
+    trace_to_file("fetch: entered");
     // Staged reporting on stderr: when this runs inside a chamber, "it failed" is not enough to
     // tell a name that did not resolve from a connection that was refused.
     eprintln!("dome-fetch: url {url}");
+    probe_dns_line();
 
     let host = url
         .strip_prefix("https://")
@@ -48,9 +101,30 @@ fn fetch(url: &str, destination: &str) -> Result<usize, String> {
         Ok(addresses) => {
             let resolved: Vec<String> = addresses.map(|address| address.to_string()).collect();
             eprintln!("dome-fetch: resolved {host} to {}", resolved.join(", "));
+            trace_to_file(&format!("resolved: {}", resolved.join(", ")));
+
+            // Does a plain connection to the resolved address work? Answering that separately
+            // keeps a name problem and a transport problem from being confused for one another.
+            let first = resolved.first().and_then(|address| address.parse().ok());
+            if let Some(address) = first {
+                match std::net::TcpStream::connect_timeout(
+                    &address,
+                    std::time::Duration::from_secs(5),
+                ) {
+                    Ok(_) => {
+                        eprintln!("tcp-probe: connected");
+                        trace_to_file("tcp-probe: connected");
+                    }
+                    Err(error) => {
+                        eprintln!("tcp-probe: {error}");
+                        trace_to_file(&format!("tcp-probe: {error}"));
+                    }
+                }
+            }
         }
         Err(error) => {
             eprintln!("dome-fetch: cannot resolve {host}: {error}");
+            trace_to_file(&format!("resolve failed: {error}"));
             return Err(format!("cannot resolve {host}: {error}"));
         }
     }

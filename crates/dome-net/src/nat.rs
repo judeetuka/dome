@@ -153,6 +153,21 @@ impl<R: TcpRelay, D: DnsResolver> UserNet<R, D> {
         target.copy_from_slice(&payload[24..28]);
 
         let target = Ipv4Address(target);
+
+        if std::env::var("DOME_NET_DEBUG").is_ok() {
+            eprintln!(
+                "net: arp who-has {}.{}.{}.{} tell {}.{}.{}.{}",
+                target.0[0],
+                target.0[1],
+                target.0[2],
+                target.0[3],
+                sender_address[0],
+                sender_address[1],
+                sender_address[2],
+                sender_address[3]
+            );
+        }
+
         if target != GATEWAY_ADDRESS && target != RESOLVER_ADDRESS {
             return Disposition::Drop;
         }
@@ -164,7 +179,10 @@ impl<R: TcpRelay, D: DnsResolver> UserNet<R, D> {
         reply.push(4);
         reply.extend_from_slice(&[0, 2]);
         reply.extend_from_slice(&GATEWAY_MAC.0);
-        reply.extend_from_slice(&GATEWAY_ADDRESS.0);
+        // The address that was asked about, which is not always the gateway. A reply that names a
+        // different address is discarded by the kernel, because it answers a question nobody asked
+        // - the guest then retries the request forever, and the only symptom is a quiet timeout.
+        reply.extend_from_slice(&target.0);
         reply.extend_from_slice(&sender_mac);
         reply.extend_from_slice(&sender_address);
 
@@ -182,6 +200,19 @@ impl<R: TcpRelay, D: DnsResolver> UserNet<R, D> {
     /// Answer, relay or drop an IP packet.
     fn handle_ipv4(&mut self, frame: &EthernetFrame) -> Disposition {
         let Ok(packet) = Ipv4Packet::parse(&frame.payload) else {
+            if std::env::var("DOME_NET_DEBUG").is_ok() {
+                let head: Vec<String> = frame
+                    .payload
+                    .iter()
+                    .take(24)
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                eprintln!(
+                    "net: ipv4 did not parse: {} payload bytes: {}",
+                    frame.payload.len(),
+                    head.join(" ")
+                );
+            }
             return Disposition::Drop;
         };
 
@@ -246,11 +277,22 @@ impl<R: TcpRelay, D: DnsResolver> UserNet<R, D> {
 
     /// Relay a connection, or say why not.
     fn handle_tcp(&mut self, packet: &Ipv4Packet) -> Disposition {
+        let debug = std::env::var("DOME_NET_DEBUG").is_ok();
+
         if packet.source != GUEST_ADDRESS {
+            if debug {
+                eprintln!("net: tcp dropped, source is not the guest");
+            }
             return Disposition::Drop;
         }
 
         let Ok(segment) = TcpSegment::parse(&packet.payload) else {
+            if debug {
+                eprintln!(
+                    "net: tcp dropped, segment did not parse ({} payload bytes)",
+                    packet.payload.len()
+                );
+            }
             return Disposition::Drop;
         };
 
@@ -300,6 +342,12 @@ impl<R: TcpRelay, D: DnsResolver> UserNet<R, D> {
         }
 
         let Some(state) = self.flows.get_mut(&flow) else {
+            if debug {
+                eprintln!(
+                    "net: tcp for an unknown flow {} -> {}:{} flags {:#04x}",
+                    flow.guest_port, packet.destination.0[0], flow.remote_port, segment.flags
+                );
+            }
             return Disposition::Drop;
         };
 
