@@ -78,8 +78,14 @@ impl TcpRelay for SocketRelay {
 
         // A connect that never completes is refused rather than left hanging: the guest is
         // waiting on a handshake it will otherwise give up on its own terms.
-        let Ok(stream) = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) else {
-            return false;
+        let stream = match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
+            Ok(stream) => stream,
+            Err(error) => {
+                if std::env::var("DOME_NET_DEBUG").is_ok() {
+                    eprintln!("net: cannot connect to {address}: {error}");
+                }
+                return false;
+            }
         };
 
         if stream.set_nonblocking(true).is_err() {

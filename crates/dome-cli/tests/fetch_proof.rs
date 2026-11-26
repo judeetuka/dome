@@ -85,7 +85,11 @@ fn a_chamber_fetches_its_own_package_manager() {
             .to_owned();
     // Enough for the handshake and the fetch attempt; the assertions read what happened early, so
     // waiting longer only slows the suite.
-    request.timeout = Duration::from_secs(20);
+    let seconds = std::env::var("DOME_TIMEOUT_SECS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(20);
+    request.timeout = Duration::from_secs(seconds);
 
     let engine = LinuxEngine::open().expect("engine");
     let io = ChamberIo::with_console_and_network(UserNetBackend::new(SocketRelay::permitting()));

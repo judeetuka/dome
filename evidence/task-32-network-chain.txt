@@ -25,3 +25,15 @@
 # next question, stated so it can be answered rather than guessed:
 #   why does the guest's first segment to port 443 arrive with FIN|ACK set and no matching flow?
 #   capture one full frame (not the first 42 bytes) and decode it byte by byte.
+# after DNS started working, the fetcher prints 'resolved' and then stops:
+#   - no SYN for the resolved address ever leaves the guest (no unanswered 0x0800 frame)
+#   - the guest's connect(2) never returns, even with a 70 second chamber budget
+#   - the only 0x0800 frames seen are FIN|ACK for an unknown flow (flags 0x11), which is what a
+#     socket sends after a reset
+
+# so the engine answered something with a reset, and a blocking connect that never returns while
+# no SYN is transmitted points at the guest's own timers, not at the relay:
+#   the engine delivers exactly one interrupt source (virtio, via irqfd). Nothing asserts a LAPIC
+#   timer interrupt, so a syscall with a timeout has nothing to wake it.
+# next step: prove whether the guest receives timer interrupts at all (a sleep in userspace that
+# must return), then wire the LAPIC timer path if it does not.
