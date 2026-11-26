@@ -24,6 +24,12 @@ pub trait Device {
     /// A short name, for reports and diagnostics.
     fn name(&self) -> &'static str;
 
+    /// Hand over anything waiting, without waiting for the guest to ask.
+    ///
+    /// Most devices are reactive: they answer when the guest touches them. A network is not,
+    /// because a reply arrives on its own schedule and the guest has already offered its buffers.
+    fn poll(&mut self, _memory: &GuestMemory) {}
+
     /// The memory-mapped window this device occupies.
     fn mmio_range(&self) -> (u64, u64);
 
@@ -97,6 +103,13 @@ impl DeviceSet {
     /// Attach a device.
     pub fn add(&mut self, device: Box<dyn Device>) {
         self.devices.push(device);
+    }
+
+    /// Let every device push what it has waiting.
+    pub fn poll(&mut self, memory: &GuestMemory) {
+        for device in self.devices.iter_mut() {
+            device.poll(memory);
+        }
     }
 
     /// Service every doorbell rung since the last call.
@@ -287,6 +300,11 @@ pub struct ChamberIo {
 }
 
 impl ChamberIo {
+    /// Push device input, which is the only way a reply that arrives later reaches the guest.
+    pub fn poll(&mut self, memory: &GuestMemory) {
+        self.devices.poll(memory);
+    }
+
     /// Record one access, when asked to.
     fn note(&mut self, kind: &str, address: u64) {
         if std::env::var_os("DOME_ACCESS_STATS").is_none() {

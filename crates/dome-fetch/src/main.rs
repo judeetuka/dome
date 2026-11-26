@@ -92,7 +92,10 @@ fn fetch(url: &str, destination: &str) -> Result<usize, String> {
     {
         let started = std::time::Instant::now();
         std::thread::sleep(std::time::Duration::from_millis(200));
-        trace_to_file(&format!("sleep-probe: returned after {:?}", started.elapsed()));
+        trace_to_file(&format!(
+            "sleep-probe: returned after {:?}",
+            started.elapsed()
+        ));
     }
     // Staged reporting on stderr: when this runs inside a chamber, "it failed" is not enough to
     // tell a name that did not resolve from a connection that was refused.

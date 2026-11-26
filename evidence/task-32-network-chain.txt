@@ -49,3 +49,14 @@
 
 # next step: snapshot /proc/net/arp, /proc/net/route and /proc/net/tcp inside the guest immediately
 # before and after the connect, through the same file trace.
+# measured in the guest, through the file trace:
+#   sleep-probe: returned after 200ms        timers advance
+#   dns-probe: answer 58 bytes               UDP to the resolver, both directions
+#   resolved: 104.x:443, 104.x:443, [ipv6]x2  libc resolution, four addresses
+#   tcp-probe: connected                     a real TCP connection to mise.run:443
+
+# remaining: after the connection the TLS exchange does not complete. The engine now pushes
+# device input on every pass of the run loop (HALT included) instead of only after the guest
+# transmits, because a reply arrives on its own schedule. That was necessary for the handshake
+# to get this far, and the next question is whether the relay's flow survives the probe's socket
+# closing, since the probe opens and drops a connection immediately before the real one.

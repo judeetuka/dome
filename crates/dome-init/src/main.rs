@@ -149,28 +149,56 @@ fn run_bootstrap() {
         );
     }
 
-    let fetched = command.status();
+    // Run the child and stream its trace while it runs. Waiting for exit and reporting afterwards
+    // means a child that hangs reports nothing at all, which is exactly when the report matters.
+    match command.spawn() {
+        Ok(mut child) => {
+            let mut seen = 0usize;
+            let mut finished = None;
 
-    // One line, read back from the file the child wrote: a tty needs an interrupt and the kernel
-    // log is rate limited, so the child's diagnostics are collected rather than streamed.
-    if let Ok(trace) = std::fs::read_to_string("/tmp/dome-fetch.trace") {
-        let summary: String = trace.lines().collect::<Vec<_>>().join("; ");
-        let short: String = summary.chars().take(300).collect();
-        say(&format!("fetcher said: {short}"));
-    }
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        finished = Some(status);
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        say(&format!("cannot wait for the fetcher: {error}"));
+                        break;
+                    }
+                }
 
-    match fetched {
-        Ok(status) if status.success() => {}
-        Ok(status) => {
-            say(&format!("fetching the installer failed: {status}"));
-            return;
+                // Whatever the child has recorded so far, a few lines at a time.
+                if let Ok(trace) = std::fs::read_to_string("/tmp/dome-fetch.trace") {
+                    let lines: Vec<&str> = trace.lines().collect();
+                    for line in lines.iter().skip(seen).take(4) {
+                        let short: String = line.chars().take(160).collect();
+                        say(&format!("fetcher: {short}"));
+                    }
+                    seen = lines.len();
+                }
+
+                std::thread::sleep(std::time::Duration::from_millis(400));
+            }
+
+            match finished {
+                Some(status) if status.success() => {}
+                Some(status) => {
+                    say(&format!("fetching the installer failed: {status}"));
+                    return;
+                }
+                None => {
+                    say("the fetcher did not finish");
+                    return;
+                }
+            }
         }
         Err(error) => {
             say(&format!("cannot run /usr/bin/dome-fetch: {error}"));
             return;
         }
     }
-
     // The installer is a shell script, so it runs with the shell that is part of the image.
     match std::process::Command::new("/bin/sh")
         .arg("/run/installer")

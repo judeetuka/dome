@@ -200,6 +200,19 @@ impl<B: NetworkBackend> VirtioNet<B> {
     }
 }
 
+impl<B: NetworkBackend> VirtioNet<B> {
+    /// Hand over anything the network has waiting.
+    ///
+    /// A reply arrives some time after the request that caused it: the guest has no reason to ring
+    /// the receive queue again, so without a push the answer sits in the backend until the next
+    /// unrelated transmission. That is why a handshake stalled half-way through.
+    pub fn poll(&mut self, memory: &GuestMemory) {
+        if let Some(state) = self.rx_state {
+            self.fill_receive(state, memory);
+        }
+    }
+}
+
 impl<B: NetworkBackend> VirtioBackend for VirtioNet<B> {
     fn device_id(&self) -> u32 {
         DEVICE_ID

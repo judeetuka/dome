@@ -135,6 +135,9 @@ pub trait VirtioBackend {
     /// Write device-specific configuration.
     fn write_config(&mut self, offset: u64, data: &[u8]);
 
+    /// Hand over anything the device has waiting, without the guest asking.
+    fn poll(&mut self, _memory: &crate::memory::GuestMemory) {}
+
     /// The driver rang the doorbell for a queue. Returns whether an interrupt is owed.
     ///
     /// Memory is handed over rather than stored because a device never owns the guest's RAM: it
@@ -442,6 +445,12 @@ impl<B: VirtioBackend + 'static> Device for VirtioMmio<B> {
 
     fn interrupt_pending(&self) -> bool {
         self.interrupt_status != 0
+    }
+
+    fn poll(&mut self, memory: &crate::memory::GuestMemory) {
+        if self.status & status::DRIVER_OK != 0 {
+            self.backend.poll(memory);
+        }
     }
 
     fn service_doorbell(&mut self, queue: u16, memory: &crate::memory::GuestMemory) {

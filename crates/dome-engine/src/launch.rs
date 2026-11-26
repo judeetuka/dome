@@ -333,6 +333,12 @@ impl LinuxEngine {
                 }
                 Ok(VcpuStop::Halted) => {
                     counts.halted += 1;
+
+                    // A halted guest is waiting for something, and the network may be it.
+                    io.poll(&memory);
+                    if let Some(line) = interrupt_line.as_mut() {
+                        line.service(io.interrupt_pending());
+                    }
                     // HLT is the guest saying "nothing to do until something happens", not "I am
                     // finished". Treating it as the end of the run truncated every boot the moment
                     // a process blocked on input - which looked like a silent userspace.
@@ -348,6 +354,10 @@ impl LinuxEngine {
                 }
                 Ok(VcpuStop::Continue) => {
                     counts.continue_count += 1;
+
+                    // A reply can arrive between two of the guest's own accesses, so the devices
+                    // are offered the chance to deliver one on every pass, not only on a doorbell.
+                    io.poll(&memory);
                     // A write may have rung a doorbell; only this loop has the memory a device
                     // needs to act on it.
                     io.service_pending(&memory);
