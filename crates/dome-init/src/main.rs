@@ -363,11 +363,11 @@ fn install_packages(packages: &[String]) {
             .env("HOME", "/root")
             .env("MISE_DATA_DIR", "/root/.local/share/mise");
 
-        if let Ok(sink) = std::fs::OpenOptions::new().write(true).open("/dev/kmsg") {
-            if let (Ok(out), Ok(err)) = (sink.try_clone(), sink.try_clone()) {
-                reshim.stdout(out);
-                reshim.stderr(err);
-            }
+        if let Ok(sink) = std::fs::OpenOptions::new().write(true).open("/dev/kmsg")
+            && let (Ok(out), Ok(err)) = (sink.try_clone(), sink.try_clone())
+        {
+            reshim.stdout(out);
+            reshim.stderr(err);
         }
 
         let _ = reshim.status();
