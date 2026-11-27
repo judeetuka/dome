@@ -324,20 +324,46 @@ fn install_packages(packages: &[String]) {
     }
 
     for package in packages {
-        say(&format!("installing {package}"));
+        // The prefix says which manager installs it; the manager itself wants the rest.
+        let spec = package
+            .split_once(':')
+            .map(|(_, rest)| rest)
+            .unwrap_or(package);
+        say(&format!("installing {spec}"));
 
-        let status = std::process::Command::new(mise)
+        // The manager is a Rust program like the fetcher, and a child whose log cannot be written
+        // dies rather than works. It speaks through the kernel log.
+        let mut command = std::process::Command::new(mise);
+        command
             .arg("install")
-            .arg(package)
+            .arg(spec)
             .env("HOME", "/root")
             .env("MISE_DATA_DIR", "/root/.local/share/mise")
             .env("MISE_CONFIG_DIR", "/root/.config/mise")
-            .env("MISE_CACHE_DIR", "/root/.cache/mise")
-            .status();
+            .env("MISE_CACHE_DIR", "/root/.cache/mise");
+
+        let sink = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/kmsg")
+            .or_else(|_| {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open("/tmp/mise.log")
+            });
+
+        if let Ok(sink) = sink
+            && let (Ok(out), Ok(err)) = (sink.try_clone(), sink.try_clone())
+        {
+            command.stdout(out);
+            command.stderr(err);
+        }
+
+        let status = command.status();
 
         match status {
-            Ok(status) if status.success() => say(&format!("installed {package}")),
-            Ok(status) => say(&format!("{package} failed: {status}")),
+            Ok(status) if status.success() => say(&format!("installed {spec}")),
+            Ok(status) => say(&format!("{spec} failed: {status}")),
             Err(error) => say(&format!("cannot run {mise}: {error}")),
         }
     }

@@ -273,6 +273,12 @@ fn skip_name(message: &[u8], start: usize) -> Option<usize> {
 pub struct UserNetBackend {
     net: dome_net::nat::UserNet<SocketRelay, SystemResolver>,
     outbox: VecDeque<Vec<u8>>,
+    /// Bytes the guest sent, for measuring throughput.
+    from_guest: u64,
+    /// Bytes delivered to the guest, for the same reason.
+    to_guest: u64,
+    /// When the counters were last reported.
+    since: std::time::Instant,
 }
 
 impl UserNetBackend {
@@ -281,6 +287,9 @@ impl UserNetBackend {
         Self {
             net: dome_net::nat::UserNet::new(relay, SystemResolver::from_host()),
             outbox: VecDeque::new(),
+            from_guest: 0,
+            to_guest: 0,
+            since: std::time::Instant::now(),
         }
     }
 
@@ -289,6 +298,9 @@ impl UserNetBackend {
         Self {
             net: dome_net::nat::UserNet::new(relay, resolver),
             outbox: VecDeque::new(),
+            from_guest: 0,
+            to_guest: 0,
+            since: std::time::Instant::now(),
         }
     }
 
@@ -305,6 +317,23 @@ impl NetworkBackend for UserNetBackend {
 
     fn transmit(&mut self, frame: &[u8]) {
         let debug = std::env::var("DOME_NET_DEBUG").is_ok();
+
+        // A running total of what crossed the virtual wire, so throughput is measured rather than
+        // inferred from how long a download felt.
+        self.from_guest += frame.len() as u64;
+        if std::env::var("DOME_NET_STATS").is_ok() {
+            let now = std::time::Instant::now();
+
+            if now.duration_since(self.since) >= std::time::Duration::from_secs(1) {
+                eprintln!(
+                    "net-bytes: {} KiB in, {} KiB out, {} flows",
+                    self.from_guest / 1024,
+                    self.to_guest / 1024,
+                    self.net.open_flows()
+                );
+                self.since = now;
+            }
+        }
 
         // A compact decode of IPv4 TCP traffic: ports, flags and length say whether a connection
         // is opening, carrying data or being torn down, which is otherwise invisible.
@@ -350,12 +379,19 @@ impl NetworkBackend for UserNetBackend {
 
     fn receive(&mut self) -> Option<Vec<u8>> {
         if let Some(frame) = self.outbox.pop_front() {
+            self.to_guest += frame.len() as u64;
             return Some(frame);
         }
 
         // Nothing queued: ask the flows whether anything arrived while we were idle.
         self.outbox.extend(self.net.poll());
-        self.outbox.pop_front()
+
+        if let Some(frame) = self.outbox.pop_front() {
+            self.to_guest += frame.len() as u64;
+            return Some(frame);
+        }
+
+        None
     }
 }
 

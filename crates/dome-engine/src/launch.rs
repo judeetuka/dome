@@ -308,6 +308,30 @@ impl LinuxEngine {
         let finished = Arc::new(AtomicBool::new(false));
         let watchdog = start_watchdog(current_thread_id(), Arc::clone(&finished), request.timeout);
 
+        // A heartbeat on the device line, so the engine is never asleep while a guest waits.
+        //
+        // Once the guest halts, KVM_RUN does not return until something interrupts it. A reply from
+        // the network lives in this process, so a halted guest waiting for one would wait forever:
+        // the loop that would deliver it never runs again. Measured at 4 KiB/s before this existed,
+        // because progress could only happen on the guest's own timer ticks.
+        if let Some(line) = interrupt_line.as_ref()
+            && let Ok(kick) = line.assert.try_clone()
+        {
+            let running = Arc::clone(&finished);
+
+            std::thread::spawn(move || {
+                while !running.load(Ordering::Relaxed) {
+                    // A spurious interrupt costs a few instructions in the guest; a missed one
+                    // costs a stalled chamber.
+                    if kick.write(1).is_err() {
+                        break;
+                    }
+
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            });
+        }
+
         // One object for both paths: a legacy port write and a memory-mapped write reach the
         // same devices, so the console cannot disagree with itself.
         let mut exits = 0u64;

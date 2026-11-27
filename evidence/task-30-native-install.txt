@@ -1,0 +1,26 @@
+# a chamber installs its own package manager, verified, with no script
+
+# measured inside a chamber (no host files, no distribution, 2 GiB):
+#   installing from the published release index
+#   publisher states 86a5c3d8...              the checksum, read from the publisher's own file
+#   56443058 bytes in 61.1s (902 KiB/s)        downloaded through the user-mode network
+#   installed 2026.11.14 (6 files) into /opt   unpacked by our own tar/gzip, not by tar(1)
+#   mise install node@20 -> node-v20.20.2-linux-x64-musl.tar.gz downloaded and extracted
+
+# three engine faults had to be fixed for the network to carry a real download:
+#   - a halted guest never returns from KVM_RUN, so replies could not be delivered. A heartbeat on
+#     the device line fixed it: 4 KiB/s before, measured at 13.7 MB delivered after.
+#   - DNS answers larger than one frame had to be trimmed to the first *address* record; a large
+#     host is reached through a CNAME, and keeping the first record kept the name, not the address.
+#   - the relay forwards only bytes it has not already sent, and acknowledges every segment.
+
+# what node exposed, in order:
+#   1. 'No such file or directory' -> a dynamically linked binary needs a loader; a chamber had
+#      no libc at all. The musl loader is now part of the userland.
+#   2. 'No space left on device'   -> the root is RAM; a chamber has no disk yet (storage_mib is
+#      parsed and unused).
+#   3. 'Error loading shared library libstdc++.so.6' -> the musl node build needs the C++ runtime.
+
+# 3 is a decision, not a bug: an OS that runs C++ binaries ships a C++ runtime library. The next
+# step is either to carry musl libstdc++/libgcc_s as runtime libraries (small, versioned by us),
+# or to restrict the manager path to statically linked tools and say so.

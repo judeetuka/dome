@@ -215,6 +215,19 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
             }
         }
 
+        // The loader, so a dynamically linked binary from the wider world can run at all.
+        if let Some(libc) = crate::userland::libc(&crate::userland::userland_root()) {
+            let bytes = fs::read(&libc)
+                .map_err(|error| format!("cannot read {}: {error}", libc.display()))?;
+
+            image
+                .add(Entry::directory("lib"))
+                .map_err(|error| error.to_string())?;
+            image
+                .add(Entry::executable("lib/ld-musl-x86_64.so.1", bytes))
+                .map_err(|error| error.to_string())?;
+        }
+
         if let Some(own) = default_userland() {
             let bytes = fs::read(&own)
                 .map_err(|error| format!("cannot read {}: {error}", own.display()))?;

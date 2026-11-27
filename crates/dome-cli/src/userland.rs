@@ -32,6 +32,17 @@ pub fn resolve(root: &Path, profile: &str) -> Result<PathBuf, String> {
     ))
 }
 
+/// The C library a chamber runs dynamic binaries against.
+///
+/// A libc is part of an operating system, not of a distribution: without a loader, every
+/// dynamically linked binary fails at execve with "No such file or directory", which reads like a
+/// missing program rather than a missing interpreter. Measured against Node's "musl" build, which is
+/// dynamically linked despite the name.
+pub fn libc(root: &Path) -> Option<PathBuf> {
+    let path = root.join("lib/ld-musl-x86_64.so.1");
+    path.is_file().then_some(path)
+}
+
 /// The tools uutils does not provide, implemented in this workspace.
 pub const OWN: &[&str] = &["chmod", "chown", "env", "id", "sync", "whoami"];
 

@@ -78,7 +78,7 @@ fn a_chamber_fetches_its_own_package_manager() {
 
     let initramfs = foundation.join(dome_cli::foundation_build::FOUNDATION_INITRAMFS);
 
-    let mut request = LaunchRequest::new(&kernel, MemorySize::from_mib(256).expect("256 MiB"))
+    let mut request = LaunchRequest::new(&kernel, MemorySize::from_mib(2048).expect("2 GiB"))
         .with_initramfs(&initramfs);
     request.cmdline =
         "console=ttyS0 earlyprintk=ttyS0 panic=1 ip=10.0.2.15::10.0.2.2:255.255.255.0::eth0:off"
