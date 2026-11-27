@@ -476,3 +476,40 @@ Arch's package format. That choice is recorded rather than hidden.
 The userland is embedded only in foundations that install packages, and the applets linked are a
 short list rather than all 77: a userland is a promise about what is always there, and a promise
 nobody can enumerate is not one.
+
+## What a foundation weighs
+
+Measured, not estimated (a compressed image layer is not a footprint - it is what a registry
+ships, not what a machine runs):
+
+| Foundation | On disk | Notes |
+| --- | --- | --- |
+| **bare (ours)** | **20.5 MiB** | kernel 10.8 + initramfs 9.7; installs mise and Node |
+| alpine minirootfs | 3.3 MiB archive (~9 MiB unpacked) | plus our kernel |
+| debian bookworm rootfs | ~30 MiB archive (~120 MiB unpacked) | plus our kernel |
+| arch bootstrap | 121.7 MiB archive (~700 MiB unpacked) | plus our kernel |
+
+The point of the table is that size is not the reason to adopt a distribution base: the bare
+foundation is already smaller than any of them and demonstrably installs a package manager and a
+toolchain. A base is worth carrying for *compatibility* - pacman, apt, the AUR, glibc, prebuilt
+binaries - not for saving space.
+
+So a base is a recipe choice, made explicitly:
+
+```toml
+[foundation]
+base = "bare"      # bare | alpine | debian | arch; the default is bare
+```
+
+The rules that keep it honest:
+
+- **bare stays the default.** It is the smallest surface, and it is the one with no distribution
+  to inherit: what is inside is what the table above lists.
+- **a base is fetched from the distribution's own signed tarball**, pinned by digest, and verified
+  before it is unpacked. No registry API, no image layers, no vendor script.
+- **the kernel is always ours.** A base changes the userland, never the perimeter.
+- **what a base is for is written down** in @@dome base list@@ with its size and what it buys, because
+  a user choosing one should know what they are dealing with.
+
+The userland in this document is what @@bare@@ is made of. A base does not replace it; it is the
+alternative for the cases where a distribution's package ecosystem is the point.
