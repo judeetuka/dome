@@ -61,6 +61,8 @@ fn a_foundation_that_installs_carries_a_userland_and_a_runtime() {
         "lib/libgcc_s.so.1",
         // the path a shebang names
         "usr/bin/env",
+        // the tools, in the format the manager reads
+        "etc/dome/mise.toml",
         // and the fetcher, which is how the chamber installs anything at all
         "usr/bin/dome-fetch",
     ] {

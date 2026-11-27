@@ -53,6 +53,17 @@ pub struct BuildOptions {
 pub fn build(options: &BuildOptions) -> Result<String, String> {
     let merged = load_merged(&options.recipe).map_err(|error| error.to_string())?;
     let recipe = Recipe::from_toml(&merged).map_err(|error| error.to_string())?;
+
+    // The default base is built here, from our own kernel and userland. A distribution base needs
+    // its root filesystem fetched and verified before it can be merged, and saying so is better than
+    // building something that quietly is not what the recipe asked for.
+    if recipe.base != dome_config::foundation_recipe::Base::Default {
+        return Err(format!(
+            "this recipe asks for the {} base, and merging a distribution root filesystem is not \
+             implemented yet; the default base builds today (dome base list shows what each costs)",
+            recipe.base.as_str()
+        ));
+    }
     let plan = recipe.plan();
 
     // The managers are implied by the packages: naming a mise backend says the image needs mise.
@@ -255,6 +266,15 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
         image
             .add(Entry::file("etc/dome/bootstrap", manifest.into_bytes()))
             .map_err(|error| error.to_string())?;
+
+        // The tools, written in mise's own format. A manager that is handed its configuration
+        // supports its own backends and options; one that is handed command-line arguments supports
+        // the subset somebody remembered to translate.
+        if let Some(config) = crate::mise_config::config(&plan.runtime_specs) {
+            image
+                .add(Entry::file("etc/dome/mise.toml", config.into_bytes()))
+                .map_err(|error| error.to_string())?;
+        }
 
         // Scripts say #!/usr/bin/env, which is the one path a shebang cannot be talked out of.
         // Without it a program that exists is reported as "No such file or directory", because the

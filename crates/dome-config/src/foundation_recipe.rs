@@ -532,6 +532,8 @@ pub struct Workspace {
 pub struct Recipe {
     /// Foundation name.
     pub name: String,
+    /// Which userland the image starts from.
+    pub base: Base,
     /// Target architecture.
     pub arch: String,
     /// Kernel profile. Dome builds its own; no distribution kernel package is involved.
@@ -574,6 +576,7 @@ impl Recipe {
     pub fn bare(name: &str, arch: &str) -> Self {
         Self {
             name: name.to_owned(),
+            base: Base::Default,
             arch: arch.to_owned(),
             kernel: "dome-minimal".to_owned(),
             init: InitChoice::Sentinel,
@@ -604,9 +607,18 @@ impl Recipe {
             workspace: Option<WorkspaceTable>,
         }
 
+        fn default_base() -> String {
+            Base::Default.as_str().to_owned()
+        }
+
         #[derive(serde::Deserialize)]
         struct FoundationTable {
             name: String,
+            /// Which userland the image starts from. "default" is the one described in
+            /// docs/foundations.md: a kernel, a shell, a Rust userland and a runtime, and nothing
+            /// from a distribution.
+            #[serde(default = "default_base")]
+            base: String,
             #[serde(default = "default_arch")]
             arch: String,
             #[serde(default = "default_kernel")]
@@ -700,8 +712,16 @@ impl Recipe {
                 .push(PackageSpec::from_entry(spec, Some(entry))?);
         }
 
+        let Some(base) = Base::parse(&file.foundation.base) else {
+            return Err(ConfigError::Unknown {
+                kind: "base",
+                value: file.foundation.base,
+            });
+        };
+
         let recipe = Self {
             name: file.foundation.name,
+            base,
             arch: file.foundation.arch,
             kernel: file.foundation.kernel,
             init: InitChoice::parse(&file.foundation.init)?,
@@ -1002,6 +1022,7 @@ impl Recipe {
         Plan {
             kernel_cmdline: self.kernel_cmdline(),
             runtime_packages: runtime.iter().map(|package| package.label()).collect(),
+            runtime_specs: runtime.clone(),
             build_packages: self.build.labels(),
             artifacts: self.artifacts.clone(),
             notes,
@@ -1029,13 +1050,56 @@ impl Recipe {
     }
 }
 
+/// Which userland an image starts from.
+///
+/// "default" is the foundation this project builds: a kernel of our own, a shell, a Rust userland
+/// and a runtime, and nothing inherited from a distribution. The others exist for the projects that
+/// need a distribution's package ecosystem, and they are chosen explicitly because they are larger
+/// and carry a surface the default does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Base {
+    /// Our own foundation: kernel, shell, userland, runtime.
+    Default,
+    /// A small distribution base, for Alpine packages.
+    Alpine,
+    /// A distribution base, for apt and Debian packages.
+    Debian,
+    /// A distribution base, for pacman and the AUR.
+    Arch,
+}
+
+impl Base {
+    /// The name a recipe writes.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Alpine => "alpine",
+            Self::Debian => "debian",
+            Self::Arch => "arch",
+        }
+    }
+
+    /// Parse a name, refusing anything that is not one of these.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim() {
+            "default" | "" => Some(Self::Default),
+            "alpine" => Some(Self::Alpine),
+            "debian" | "ubuntu" => Some(Self::Debian),
+            "arch" => Some(Self::Arch),
+            _ => None,
+        }
+    }
+}
+
 /// The resolved shape of an image.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
     /// Kernel command line.
     pub kernel_cmdline: String,
     /// Packages the release keeps.
     pub runtime_packages: Vec<String>,
+    /// The same packages with their options, which is what a manager needs to see.
+    pub runtime_specs: Vec<PackageSpec>,
     /// Packages used only while building.
     pub build_packages: Vec<String>,
     /// Files copied from the build into the release.

@@ -513,3 +513,24 @@ The rules that keep it honest:
 
 The userland in this document is what @@bare@@ is made of. A base does not replace it; it is the
 alternative for the cases where a distribution's package ecosystem is the point.
+
+## Tools, in mise's own words
+
+mise has around twenty backends - asdf, aqua, cargo, conda, dotnet, forgejo, gem, github,
+gitlab, go, http, npm, pypi, s3, spm, ubi, vfox, packslip, spinel - and every tool can carry
+options: components, targets, `asset_pattern`, `npm_args`, and the rest of its vocabulary.
+
+Translating that into command-line arguments would mean following mise's releases and supporting
+a subset forever. So the foundation carries a @@mise.toml@@ written from the recipe, and the
+chamber runs @@mise install@@ with no arguments. Whatever mise supports, this supports - because
+mise is doing the reading, not a translator we maintain.
+
+```toml
+[runtime]
+tools = { node = "20", "aqua:BurntSushi/ripgrep" = "14", python = { version = "3.12" } }
+```
+
+What this does **not** yet do: tasks and hooks (@@mise run@@), environment variables from
+mise.toml, and putting the installed tools on the PATH of the workload. The last one is the
+next piece: @@mise reshim@@ plus a shims directory on PATH is what makes @@node@@ a command rather
+than a path.

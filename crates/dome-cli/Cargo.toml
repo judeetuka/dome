@@ -10,6 +10,8 @@ name = "dome"
 path = "src/main.rs"
 
 [dependencies]
+# Reading and writing mise's own configuration format.
+toml = { workspace = true }
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
 dome-config = { path = "../dome-config" }

@@ -312,6 +312,52 @@ fn run_bootstrap() {
 /// The manager runs as a chamber process like any other: it is verified before it is trusted, and
 /// its own downloads go through the same network.
 fn install_packages(packages: &[String]) {
+    // The configuration the image carries is what mise knows how to read: backends, versions and
+    // options all live there, and asking mise to read it supports what mise supports.
+    if let Ok(config) = std::fs::read_to_string("/etc/dome/mise.toml") {
+        say("installing the configured tools");
+
+        let _ = std::fs::create_dir_all("/root");
+        if std::fs::write("/root/mise.toml", config).is_err() {
+            say("cannot place the tool configuration");
+            return;
+        }
+
+        let mut command = std::process::Command::new("/opt/mise/bin/mise");
+        command
+            .arg("install")
+            .current_dir("/root")
+            .env("HOME", "/root")
+            .env("MISE_DATA_DIR", "/root/.local/share/mise")
+            .env("MISE_CONFIG_DIR", "/root/.config/mise")
+            .env("MISE_CACHE_DIR", "/root/.cache/mise");
+
+        let sink = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/kmsg")
+            .or_else(|_| {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open("/tmp/mise.log")
+            });
+
+        if let Ok(sink) = sink
+            && let (Ok(out), Ok(err)) = (sink.try_clone(), sink.try_clone())
+        {
+            command.stdout(out);
+            command.stderr(err);
+        }
+
+        match command.status() {
+            Ok(status) if status.success() => say("the configured tools are installed"),
+            Ok(status) => say(&format!("installing the configured tools failed: {status}")),
+            Err(error) => say(&format!("cannot run the manager: {error}")),
+        }
+
+        return;
+    }
+
     if packages.is_empty() {
         say("no packages requested");
         return;

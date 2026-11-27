@@ -5,10 +5,12 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use dome_config::Blueprint;
 use dome_host_linux::{HostReport, ProbeRoot};
 
+pub mod base;
 pub mod chambers;
 pub mod foundation_build;
 pub mod kernel;
 pub mod kernel_build;
+pub mod mise_config;
 pub mod packaging;
 pub mod release;
 pub mod shell;
@@ -26,6 +28,12 @@ pub mod userland;
 pub struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
+}
+
+#[derive(Debug, Subcommand)]
+enum BaseCommands {
+    /// What each base costs and what it buys.
+    List,
 }
 
 #[derive(Debug, Subcommand)]
@@ -146,6 +154,11 @@ enum Commands {
     },
 
     /// Manage kernel profiles
+    /// What userlands an image can start from.
+    Base {
+        #[command(subcommand)]
+        action: BaseCommands,
+    },
     Kernel {
         #[command(subcommand)]
         action: KernelAction,
@@ -515,6 +528,10 @@ fn dispatch(command: Commands) -> Result<String, CliError> {
 
             release::release(&options).map_err(CliError::Failed)
         }
+
+        Commands::Base { action } => match action {
+            BaseCommands::List => Ok(base::report()),
+        },
 
         Commands::Kernel { action } => match action {
             KernelAction::Build {
