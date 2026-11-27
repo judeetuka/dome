@@ -443,3 +443,36 @@ domain in the network sense.
 - It is not a distribution. Alpine is one recipe, chosen for developer ergonomics, not a
   dependency of the design.
 - It is not mutable at runtime. Changes belong in a rebuild or in the chamber's layer.
+
+## The userland
+
+A shell is not an operating system. Arch's own definition of the irreducible set is its @@base@@
+metapackage, 28 dependencies: bash, coreutils, findutils, gawk, grep, gzip, sed, tar, xz, bzip2,
+procps-ng, psmisc, util-linux, iproute2, iputils, file, shadow, pacman with its keyring, plus
+glibc and gcc-libs. That is the contract an installation script or a package manager can assume.
+
+Dome carries the same contract, but prefers a memory-safe implementation wherever a mature one
+exists, because the userland is code that runs on untrusted input all day.
+
+| Arch base piece | Dome's answer | State |
+| --- | --- | --- |
+| bash | static bash profile | present |
+| coreutils | uutils coreutils 0.13 (Rust, MIT, one multi-call binary) | present |
+| @@chmod@@, @@chown@@, @@env@@, @@id@@, @@whoami@@, @@sync@@ | @@dome-userland@@, written here (uutils has none of these) | present |
+| tar + gzip | @@dome-fetch --unpack@@, with a tar reader and gzip in Rust | present |
+| findutils | uutils findutils (Rust) | pending |
+| sed, gawk, grep | no mature Rust equivalents; each is a decision, not a package drop | pending |
+| xz, bzip2 | Rust crates exist; the applets are thin | pending |
+| procps, psmisc, util-linux, file | only the parts a chamber actually uses: @@mount@@, @@ps@@ | pending |
+| shadow | unnecessary: a chamber has one identity | not needed |
+| pacman + keyring | **cannot be replaced**: pacman is C++ with libarchive, curl and gpgme, and Arch packages assume an Arch userland | open problem |
+
+The pacman row is the honest one. mise is a single static binary that can be installed from
+nothing (verified from its release, digest checked). pacman is not: it is part of the distribution
+it installs from. A recipe that asks for pacman packages therefore needs an Arch-compatible
+chamber, which is a fat foundation by definition - or an installer of our own that can read
+Arch's package format. That choice is recorded rather than hidden.
+
+The userland is embedded only in foundations that install packages, and the applets linked are a
+short list rather than all 77: a userland is a promise about what is always there, and a promise
+nobody can enumerate is not one.

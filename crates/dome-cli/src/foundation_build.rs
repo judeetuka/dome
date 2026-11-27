@@ -184,9 +184,53 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
                 manifest.push_str(&format!("source={}\n", manager.as_str()));
                 manifest.push_str(&format!("url={source}\n"));
             }
+
+            // A release is installed as data rather than as a script.
+            if let Some(api) = manager.release_api() {
+                manifest.push_str(&format!("release={api}\n"));
+            }
         }
         for package in &plan.runtime_packages {
             manifest.push_str(&format!("package={package}\n"));
+        }
+
+        // The userland an installation can rely on: a multi-call coreutils written in Rust, plus the
+        // few tools it does not provide. A shell alone cannot run an installer, and a distribution's
+        // userland is what this project exists to avoid.
+        if let Ok(userland) = crate::userland::resolve(
+            &crate::userland::userland_root(),
+            crate::userland::COREUTILS,
+        ) {
+            let bytes = fs::read(&userland)
+                .map_err(|error| format!("cannot read {}: {error}", userland.display()))?;
+
+            image
+                .add(Entry::executable("bin/coreutils", bytes))
+                .map_err(|error| error.to_string())?;
+
+            for applet in crate::userland::APPLETS {
+                image
+                    .add(Entry::symlink(&format!("bin/{applet}"), "/bin/coreutils"))
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+
+        if let Some(own) = default_userland() {
+            let bytes = fs::read(&own)
+                .map_err(|error| format!("cannot read {}: {error}", own.display()))?;
+
+            image
+                .add(Entry::executable("bin/dome-userland", bytes))
+                .map_err(|error| error.to_string())?;
+
+            for applet in crate::userland::OWN {
+                image
+                    .add(Entry::symlink(
+                        &format!("bin/{applet}"),
+                        "/bin/dome-userland",
+                    ))
+                    .map_err(|error| error.to_string())?;
+            }
         }
 
         image
@@ -270,6 +314,12 @@ pub fn default_fetcher() -> Option<PathBuf> {
 }
 
 /// The static init shipped with the workspace, if it has been built.
+pub fn default_userland() -> Option<PathBuf> {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let path = workspace.join("target/x86_64-unknown-linux-musl/release/dome-userland");
+    path.is_file().then_some(path)
+}
+
 pub fn default_init() -> Option<PathBuf> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let path = workspace.join("target/x86_64-unknown-linux-musl/release/dome-init");

@@ -14,5 +14,13 @@ path = "src/main.rs"
 # host library with it.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
+# An installer has to unpack an archive, not a distribution: gzip in Rust, and a tar reader written
+# here because the format is small and the parser is worth owning.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+# A manager is a binary that will run inside the chamber. It is verified before it is trusted, and
+# that verification is the point of the download rather than a detail after it.
+sha2 = "0.10"
+
 [lints.rust]
 unsafe_code = "forbid"

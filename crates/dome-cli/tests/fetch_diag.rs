@@ -57,12 +57,17 @@ fn the_fetcher_explains_itself_inside_the_chamber() {
         ))
         .expect("fetch");
     let script = [
-        "#!/bin/bash",
-        "echo DIAG-SHELL-RAN >/dev/ttyS0",
-        "echo DIAG-ARGS $0 $# >/dev/ttyS0",
-        "/usr/bin/dome-fetch --dns-probe",
-        "echo DIAG-FETCH-EXIT $? >/dev/ttyS0",
-        "read -r line",
+        "#!/bin/sh",
+        "exec >/dev/kmsg 2>&1",
+        "echo USERLAND-DATE $(date +%Y)",
+        "echo USERLAND-UNAME $(uname -m)",
+        "echo USERLAND-PWD $(pwd)",
+        "mkdir -p /tmp/probe && echo x > /tmp/probe/f",
+        "chmod 700 /tmp/probe/f; echo USERLAND-CHMOD $?",
+        "echo USERLAND-SHA $(sha256sum /tmp/probe/f | cut -c1-8)",
+        "echo USERLAND-ID $(id)",
+        "sleep 1",
+        "echo USERLAND-DONE",
     ]
     .join("\n");
 

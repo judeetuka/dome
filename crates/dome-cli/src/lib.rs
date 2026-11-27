@@ -12,6 +12,7 @@ pub mod kernel_build;
 pub mod packaging;
 pub mod release;
 pub mod shell;
+pub mod userland;
 
 /// Dome command-line entry point.
 #[derive(Debug, Parser)]

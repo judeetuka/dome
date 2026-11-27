@@ -119,6 +119,18 @@ impl Manager {
             _ => None,
         }
     }
+
+    /// The release this manager can be installed from, without running a script.
+    ///
+    /// A script is code from the network that assumes a userland a foundation does not have. A
+    /// release archive is data: resolve the version, check the digest, unpack it. mise is a single
+    /// static binary, so it is the one manager that can be installed from nothing.
+    pub fn release_api(self) -> Option<&'static str> {
+        match self {
+            Self::Mise => Some("https://api.github.com/repos/jdx/mise/releases/latest"),
+            _ => None,
+        }
+    }
 }
 
 /// A package, optionally pinned and optionally sourced from a named manager.

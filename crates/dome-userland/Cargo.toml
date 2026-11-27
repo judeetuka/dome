@@ -1,0 +1,17 @@
+[package]
+name = "dome-userland"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "dome-userland"
+path = "src/main.rs"
+
+[dependencies]
+# The syscalls these applets are: no allocator tricks, no shell, no distribution.
+libc = "0.2"
+
+[lints.rust]
+unsafe_code = "warn"

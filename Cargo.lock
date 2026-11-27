@@ -530,6 +530,8 @@ dependencies = [
 name = "dome-fetch"
 version = "0.1.0"
 dependencies = [
+ "flate2",
+ "sha2 0.10.9",
  "ureq",
 ]
 
@@ -602,6 +604,13 @@ dependencies = [
  "dome-image",
  "serde",
  "toml 1.2.1+spec-1.1.0",
+]
+
+[[package]]
+name = "dome-userland"
+version = "0.1.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

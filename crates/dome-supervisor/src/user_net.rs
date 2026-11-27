@@ -182,10 +182,89 @@ impl DnsResolver for SystemResolver {
         let (read, _) = socket.recv_from(&mut response).ok()?;
         response.truncate(read);
 
-        Some(response)
+        // One address is enough for the guest, and it has to fit in one frame. A name with several
+        // answers - a API host is a good example - otherwise produces a reply larger than the link,
+        // which the guest drops, and the lookup fails as if the network were down.
+        Some(first_answer(response))
     }
 }
 
+/// Keep the header, the question and the first address record.
+///
+/// One address is enough for the guest, and it has to fit in one frame. Keeping the *first* record
+/// is not enough: a large host is usually reached through a CNAME, so the first record is a name
+/// rather than an address, and a guest given only that has nothing to connect to. The first A
+/// record is the one that answers the question that was asked.
+fn first_answer(response: Vec<u8>) -> Vec<u8> {
+    if response.len() < 12 {
+        return response;
+    }
+
+    let answers = u16::from_be_bytes([response[6], response[7]]);
+    if answers == 0 {
+        return response;
+    }
+
+    let Some(question_end) =
+        skip_name(&response, 12).and_then(|end| response.get(end..end + 4).map(|_| end + 4))
+    else {
+        return response;
+    };
+
+    let mut offset = question_end;
+
+    for _ in 0..answers {
+        let Some(name_end) = skip_name(&response, offset) else {
+            return response;
+        };
+
+        let Some(header) = response.get(name_end..name_end + 10) else {
+            return response;
+        };
+
+        let kind = u16::from_be_bytes([header[0], header[1]]);
+        let length = u16::from_be_bytes([header[8], header[9]]) as usize;
+        let record_end = name_end + 10 + length;
+
+        if record_end > response.len() {
+            return response;
+        }
+
+        if kind == 1 {
+            let mut trimmed = response[..question_end].to_vec();
+            trimmed.extend_from_slice(&response[offset..record_end]);
+            trimmed[6..8].copy_from_slice(&1u16.to_be_bytes());
+            trimmed[8..10].copy_from_slice(&0u16.to_be_bytes());
+            trimmed[10..12].copy_from_slice(&0u16.to_be_bytes());
+            return trimmed;
+        }
+
+        offset = record_end;
+    }
+
+    response
+}
+
+/// Where a (possibly compressed) name ends.
+fn skip_name(message: &[u8], start: usize) -> Option<usize> {
+    let mut offset = start;
+
+    while offset < message.len() {
+        let length = message[offset];
+
+        if length == 0 {
+            return Some(offset + 1);
+        }
+
+        if length & 0xC0 == 0xC0 {
+            return Some(offset + 2);
+        }
+
+        offset += 1 + usize::from(length);
+    }
+
+    None
+}
 /// The user-mode network as a device backend.
 ///
 /// The device moves frames; this decides what they mean. One direction is synchronous (a request

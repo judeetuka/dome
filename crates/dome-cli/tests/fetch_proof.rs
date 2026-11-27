@@ -118,10 +118,12 @@ fn a_chamber_fetches_its_own_package_manager() {
         &console[console.len().saturating_sub(600)..]
     );
 
-    // And it used it to fetch on its own.
+    // And it used it to install its package manager, without a script and without a distribution:
+    // the manager is resolved from the publisher's index, its digest is checked, and the archive is
+    // unpacked by Dome itself.
     assert!(
-        console.contains("dome-init: fetching") || console.contains("fetched"),
-        "the chamber never fetched anything: {}",
+        console.contains("installing from the published release index"),
+        "the chamber never started installing its manager: {}",
         &console[console.len().saturating_sub(800)..]
     );
 

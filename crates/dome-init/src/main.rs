@@ -106,9 +106,14 @@ fn run_bootstrap() {
     };
 
     let mut url: Option<String> = None;
+    let mut release: Option<String> = None;
+    let mut packages: Vec<String> = Vec::new();
+
     for line in manifest.lines() {
         match line.split_once('=') {
             Some(("url", value)) => url = Some(value.to_owned()),
+            Some(("release", value)) => release = Some(value.to_owned()),
+            Some(("package", value)) => packages.push(value.to_owned()),
             Some(("manager", name)) => {
                 say(&format!("installing {name}"));
             }
@@ -116,17 +121,70 @@ fn run_bootstrap() {
         }
     }
 
-    let Some(url) = url else {
-        say("no installer URL recorded; nothing to install");
-        return;
-    };
-
     // A place to put what is fetched. A chamber has no distribution, so nothing creates /run for
     // it; a missing directory here reads as a failed download.
     if let Err(error) = std::fs::create_dir_all("/run") {
         say(&format!("cannot create /run: {error}"));
         return;
     }
+
+    // A manager published as a release is installed from it: no script, no userland, and the
+    // archive is verified before anything is unpacked.
+    if release.is_some() {
+        say("installing from the published release index");
+
+        // A child whose log has nowhere to go will die rather than work: give it a sink that
+        // works, the kernel log, and fall back to a file if even that is unavailable.
+        let mut command = std::process::Command::new("/usr/bin/dome-fetch");
+        command.arg("--install").arg("/opt");
+
+        let sink = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/kmsg")
+            .or_else(|_| {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open("/tmp/manager.log")
+            });
+
+        if let Ok(sink) = sink
+            && let (Ok(out), Ok(err)) = (sink.try_clone(), sink.try_clone())
+        {
+            command.stdout(out);
+            command.stderr(err);
+        }
+
+        let status = command.status();
+
+        // The child's own account of what happened, which is the only useful report when it fails.
+        if let Ok(trace) = std::fs::read_to_string("/tmp/dome-fetch.trace") {
+            let tail: Vec<&str> = trace.lines().rev().take(5).collect();
+            let summary = tail.into_iter().rev().collect::<Vec<_>>().join("; ");
+            let short: String = summary.chars().take(500).collect();
+            say(&format!("manager: {short}"));
+        }
+
+        match status {
+            Ok(status) if status.success() => {}
+            Ok(status) => {
+                say(&format!("installing the manager failed: {status}"));
+                return;
+            }
+            Err(error) => {
+                say(&format!("cannot install the manager: {error}"));
+                return;
+            }
+        }
+
+        install_packages(&packages);
+        return;
+    }
+
+    let Some(url) = url else {
+        say("nothing to install");
+        return;
+    };
 
     say(&format!("fetching {url}"));
 
@@ -247,6 +305,42 @@ fn run_bootstrap() {
     }
 
     let _ = std::fs::remove_file("/etc/dome/bootstrap");
+}
+
+/// Install the packages the recipe asked for, with the manager that was just installed.
+///
+/// The manager runs as a chamber process like any other: it is verified before it is trusted, and
+/// its own downloads go through the same network.
+fn install_packages(packages: &[String]) {
+    if packages.is_empty() {
+        say("no packages requested");
+        return;
+    }
+
+    let mise = "/opt/mise/bin/mise";
+    if !std::path::Path::new(mise).exists() {
+        say(&format!("no manager at {mise}"));
+        return;
+    }
+
+    for package in packages {
+        say(&format!("installing {package}"));
+
+        let status = std::process::Command::new(mise)
+            .arg("install")
+            .arg(package)
+            .env("HOME", "/root")
+            .env("MISE_DATA_DIR", "/root/.local/share/mise")
+            .env("MISE_CONFIG_DIR", "/root/.config/mise")
+            .env("MISE_CACHE_DIR", "/root/.cache/mise")
+            .status();
+
+        match status {
+            Ok(status) if status.success() => say(&format!("installed {package}")),
+            Ok(status) => say(&format!("{package} failed: {status}")),
+            Err(error) => say(&format!("cannot run {mise}: {error}")),
+        }
+    }
 }
 
 /// Write a line where a boot observer will see it.

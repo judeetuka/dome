@@ -7,6 +7,9 @@
 //! Static by construction. A dynamically linked fetcher would need the host's C library inside
 //! the chamber, which is the dependency this whole arrangement exists to avoid.
 
+mod install;
+mod tar;
+
 use std::io::Write;
 
 fn main() {
@@ -19,11 +22,62 @@ fn main() {
         std::process::exit(0);
     }
 
-    let mut args = std::env::args().skip(1);
-    let (Some(url), Some(destination)) = (args.next(), args.next()) else {
-        eprintln!("usage: dome-fetch <url> <destination>");
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+
+    // --unpack turns a downloaded release archive into installed files. It is the whole of an
+    // installation for a manager that ships a tarball: no script, no toolbox.
+    let unpacking = arguments.iter().any(|argument| argument == "--unpack");
+    let args: Vec<String> = arguments
+        .into_iter()
+        .filter(|argument| argument != "--unpack")
+        .collect();
+
+    let (Some(url), Some(destination)) = (args.first().cloned(), args.get(1).cloned()) else {
+        eprintln!("usage: dome-fetch [--unpack] <url> <destination>");
         std::process::exit(2);
     };
+
+    let installing = std::env::args().any(|argument| argument == "--install");
+
+    if installing {
+        let arguments: Vec<String> = std::env::args()
+            .skip(1)
+            .filter(|argument| argument != "--install")
+            .collect();
+
+        let Some(destination) = arguments.first() else {
+            eprintln!("usage: dome-fetch --install <prefix>");
+            std::process::exit(2);
+        };
+
+        match install_manager(destination) {
+            Ok(what) => {
+                eprintln!("dome-fetch: installed {what} into {destination}");
+                trace_to_file(&format!("installed {what} into {destination}"));
+                std::process::exit(0);
+            }
+            Err(error) => {
+                eprintln!("dome-fetch: {error}");
+                trace_to_file(&format!("install failed: {error}"));
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if unpacking {
+        match unpack(&url, &destination) {
+            Ok(count) => {
+                eprintln!("dome-fetch: unpacked {count} files into {destination}");
+                trace_to_file(&format!("unpacked {count} files into {destination}"));
+                std::process::exit(0);
+            }
+            Err(error) => {
+                eprintln!("dome-fetch: {error}");
+                trace_to_file(&format!("unpack failed: {error}"));
+                std::process::exit(1);
+            }
+        }
+    }
 
     // A failure is recorded as well as printed: a chamber cannot be relied on to have a console.
     match fetch(&url, &destination) {
@@ -217,4 +271,154 @@ fn probe_dns() {
         Ok((read, from)) => eprintln!("dns-probe: {read} bytes from {from}"),
         Err(error) => eprintln!("dns-probe: no answer: {error}"),
     }
+}
+
+/// Fetch an archive and lay its contents under `destination`.
+///
+/// This is what installing a release means when the vendor ships a tarball: no script runs, no
+/// shell is involved, and the archive is treated as untrusted input rather than as instructions.
+fn unpack(url: &str, destination: &str) -> Result<usize, String> {
+    trace_to_file(&format!("unpack: {url} -> {destination}"));
+
+    let response = ureq::get(url)
+        .call()
+        .map_err(|error| format!("request failed: {error}"))?;
+
+    let mut body = response.into_body();
+    let mut reader = body.as_reader();
+    let mut archive = Vec::new();
+    std::io::Read::read_to_end(&mut reader, &mut archive)
+        .map_err(|error| format!("cannot read the response: {error}"))?;
+
+    trace_to_file(&format!("unpack: {} bytes downloaded", archive.len()));
+
+    let entries = tar::read_gzip(&archive)?;
+    trace_to_file(&format!("unpack: {} entries", entries.len()));
+
+    let mut written = 0;
+
+    for entry in entries {
+        let path = std::path::Path::new(destination).join(&entry.path);
+
+        if entry.directory {
+            std::fs::create_dir_all(&path)
+                .map_err(|error| format!("cannot create {}: {error}", path.display()))?;
+            continue;
+        }
+
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+        }
+
+        if let Some(target) = entry.symlink {
+            let _ = std::fs::remove_file(&path);
+            std::os::unix::fs::symlink(&target, &path)
+                .map_err(|error| format!("cannot link {}: {error}", path.display()))?;
+            continue;
+        }
+
+        std::fs::write(&path, &entry.data)
+            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+
+        // Mode bits matter: a binary that is not executable is not installed.
+        let mode = if entry.mode & 0o111 != 0 {
+            0o755
+        } else {
+            0o644
+        };
+        let _ = std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(mode));
+
+        written += 1;
+    }
+
+    Ok(written)
+}
+
+/// Install a package manager from its release, verified.
+///
+/// The destination is a prefix: the archive is unpacked there and the binary is linked into its
+/// bin directory, so a manager installed this way is reachable without a distribution's help.
+fn install_manager(destination: &str) -> Result<String, String> {
+    let index = get_text(install::INDEX)?;
+    let version = install::newest(&index)?;
+    let plan = install::plan(&version)?;
+    trace_to_file(&format!("install: {} from {}", plan.version, plan.url));
+
+    let script = get_text(&plan.checksums)?;
+    let expected = install::checksum_for(&script, &plan.asset)?;
+    trace_to_file(&format!("install: publisher states {expected}"));
+
+    let started = std::time::Instant::now();
+    let archive = get_bytes(&plan.url)?;
+    let elapsed = started.elapsed();
+
+    trace_to_file(&format!(
+        "install: {} bytes in {:.1}s ({:.0} KiB/s)",
+        archive.len(),
+        elapsed.as_secs_f64(),
+        archive.len() as f64 / 1024.0 / elapsed.as_secs_f64().max(0.001)
+    ));
+
+    // The check happens before anything is unpacked.
+    install::verify(&archive, &expected)?;
+
+    let entries = tar::read_gzip(&archive)?;
+    let mut written = 0;
+
+    for entry in entries {
+        let path = std::path::Path::new(destination).join(&entry.path);
+
+        if entry.directory {
+            std::fs::create_dir_all(&path)
+                .map_err(|error| format!("cannot create {}: {error}", path.display()))?;
+            continue;
+        }
+
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+        }
+
+        if let Some(target) = entry.symlink {
+            let _ = std::fs::remove_file(&path);
+            std::os::unix::fs::symlink(&target, &path)
+                .map_err(|error| format!("cannot link {}: {error}", path.display()))?;
+            continue;
+        }
+
+        std::fs::write(&path, &entry.data)
+            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+
+        let mode = if entry.mode & 0o111 != 0 {
+            0o755
+        } else {
+            0o644
+        };
+        let _ = std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(mode));
+
+        written += 1;
+    }
+
+    Ok(format!("{} ({written} files)", plan.version))
+}
+
+/// Fetch a URL as text.
+fn get_text(url: &str) -> Result<String, String> {
+    let bytes = get_bytes(url)?;
+    String::from_utf8(bytes).map_err(|error| format!("{url} is not text: {error}"))
+}
+
+/// Fetch a URL as bytes.
+fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
+    let mut body = ureq::get(url)
+        .call()
+        .map_err(|error| format!("cannot fetch {url}: {error}"))?
+        .into_body();
+
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut body.as_reader(), &mut bytes)
+        .map_err(|error| format!("cannot read {url}: {error}"))?;
+
+    Ok(bytes)
 }
