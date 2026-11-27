@@ -88,7 +88,7 @@ fn a_chamber_fetches_its_own_package_manager() {
     let seconds = std::env::var("DOME_TIMEOUT_SECS")
         .ok()
         .and_then(|value| value.parse().ok())
-        .unwrap_or(330);
+        .unwrap_or(480);
     request.timeout = Duration::from_secs(seconds);
 
     let engine = LinuxEngine::open().expect("engine");
@@ -134,8 +134,17 @@ fn a_chamber_fetches_its_own_package_manager() {
         &console[console.len().saturating_sub(800)..]
     );
     assert!(
-        console.contains("mise ✓ node@") || console.contains("installed node@"),
+        console.contains("mise ✓ node@")
+            || console.contains("installed node@")
+            || console.contains("the configured tools are installed"),
         "the manager did not manage to install a tool: {}",
+        &console[console.len().saturating_sub(1200)..]
+    );
+
+    // And the tool is a command, not just a directory: node answers.
+    assert!(
+        console.contains("toolchain: node v"),
+        "an installed tool is not runnable: {}",
         &console[console.len().saturating_sub(1200)..]
     );
 

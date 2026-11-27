@@ -355,6 +355,57 @@ fn install_packages(packages: &[String]) {
             Err(error) => say(&format!("cannot run the manager: {error}")),
         }
 
+        // A tool that is installed and not on the PATH is a path, not a command. mise's shims are
+        // what turn it into one, and the chamber's PATH has to include them.
+        let mut reshim = std::process::Command::new("/opt/mise/bin/mise");
+        reshim
+            .arg("reshim")
+            .env("HOME", "/root")
+            .env("MISE_DATA_DIR", "/root/.local/share/mise");
+
+        if let Ok(sink) = std::fs::OpenOptions::new().write(true).open("/dev/kmsg") {
+            if let (Ok(out), Ok(err)) = (sink.try_clone(), sink.try_clone()) {
+                reshim.stdout(out);
+                reshim.stderr(err);
+            }
+        }
+
+        let _ = reshim.status();
+
+        let shims = "/root/.local/share/mise/shims";
+        let path = format!("/opt/mise/bin:{shims}:/bin:/usr/bin");
+        #[allow(unsafe_code)]
+        // SAFETY: setting an environment variable before any thread is created is sound, and this
+        // runs before the workload is executed.
+        unsafe {
+            std::env::set_var("PATH", &path);
+        }
+
+        // And the proof: the tool that was installed is a command now.
+        if std::path::Path::new(&format!("{shims}/node")).exists() {
+            // A shim resolves which version to run from the configuration above the directory it
+            // runs in, so it has to run where that configuration is.
+            let version = std::process::Command::new(format!("{shims}/node"))
+                .arg("--version")
+                .current_dir("/root")
+                .output();
+
+            match version {
+                Ok(output) => {
+                    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+                    let error = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                    let short: String = error.chars().take(200).collect();
+                    say(&format!(
+                        "toolchain: node {text} ({}) {short}",
+                        output.status
+                    ));
+                }
+                Err(error) => say(&format!("cannot run the installed node: {error}")),
+            }
+        } else {
+            say("no shims were created, so the tools are not commands yet");
+        }
+
         return;
     }
 

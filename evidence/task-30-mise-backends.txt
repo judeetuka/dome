@@ -1,0 +1,22 @@
+# what mise supports, and what this supports as a result
+
+# mise's backends (from its own docs, docs/dev-tools/backends):
+#   asdf, aqua, cargo, conda, dotnet, forgejo, gem, github, gitlab, go, http, npm,
+#   packslip, pypi, s3, spm, ubi, vfox, spinel, plus the core backends (node, python, ...)
+#   and per-tool options: components, targets, asset_pattern, npm_args, url, ...
+
+# the approach that covers them: the foundation carries /etc/dome/mise.toml written from the
+# recipe, and the chamber runs `mise install` with no arguments. No translation layer, so no
+# subset to maintain: what mise supports is what works.
+
+# measured in a chamber:
+#   mise ✓ node@20.20.2
+#   mise reshim
+#   toolchain: node v20.20.2 (exit status: 0)
+
+# not covered yet, recorded rather than implied:
+#   - mise tasks and hooks (mise run), and [env] from mise.toml
+#   - ca-certificates: mise warns that it is trusting its bundled Mozilla roots because the
+#     chamber carries none. That is deliberate for the default base and should become a choice.
+#   - the workload runs with cwd / so a shim cannot resolve its configuration; the install path
+#     runs from /root, which is where mise.toml lives. A workload needs the same treatment.

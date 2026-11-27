@@ -327,7 +327,7 @@ impl LinuxEngine {
                         break;
                     }
 
-                    std::thread::sleep(std::time::Duration::from_millis(2));
+                    std::thread::sleep(std::time::Duration::from_millis(1));
                 }
             });
         }
