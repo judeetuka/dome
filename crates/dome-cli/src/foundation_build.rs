@@ -215,19 +215,25 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
             }
         }
 
-        // The loader, so a dynamically linked binary from the wider world can run at all.
-        if let Some(libc) = crate::userland::libc(&crate::userland::userland_root()) {
-            let bytes = fs::read(&libc)
-                .map_err(|error| format!("cannot read {}: {error}", libc.display()))?;
+        // The runtime libraries a dynamically linked binary needs: a loader, a C++ runtime and
+        // the unwinder. Without them, execve fails with 'No such file or directory', which reads
+        // like a missing program rather than a missing interpreter.
+        let runtime = runtime_libraries()?;
 
+        if !runtime.is_empty() {
+            // The directory before its files: the unpacker writes what the archive says and does
+            // not invent parents, so libraries without this entry exist in the archive and not in
+            // the boot - which reads as "No such file or directory" when a binary is executed.
             image
                 .add(Entry::directory("lib"))
                 .map_err(|error| error.to_string())?;
-            image
-                .add(Entry::executable("lib/ld-musl-x86_64.so.1", bytes))
-                .map_err(|error| error.to_string())?;
         }
 
+        for (name, bytes) in runtime {
+            image
+                .add(Entry::executable(&format!("lib/{name}"), bytes))
+                .map_err(|error| error.to_string())?;
+        }
         if let Some(own) = default_userland() {
             let bytes = fs::read(&own)
                 .map_err(|error| format!("cannot read {}: {error}", own.display()))?;
@@ -249,6 +255,15 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
         image
             .add(Entry::file("etc/dome/bootstrap", manifest.into_bytes()))
             .map_err(|error| error.to_string())?;
+
+        // Scripts say #!/usr/bin/env, which is the one path a shebang cannot be talked out of.
+        // Without it a program that exists is reported as "No such file or directory", because the
+        // kernel looks for the interpreter, not the program.
+        for (link, target) in [("usr/bin/env", "/bin/env"), ("usr/bin/sh", "/bin/sh")] {
+            image
+                .add(Entry::symlink(link, target))
+                .map_err(|error| error.to_string())?;
+        }
 
         // Without a resolver the guest sends its DNS question to 127.0.0.1, which is nobody, and
         // the only symptom is a five second pause and "cannot resolve" - no packet ever leaves the
@@ -327,6 +342,51 @@ pub fn default_fetcher() -> Option<PathBuf> {
 }
 
 /// The static init shipped with the workspace, if it has been built.
+/// The runtime libraries to embed, by name, following symlinks so the guest gets files rather
+/// than links into a directory it does not have.
+fn runtime_libraries() -> Result<Vec<(String, Vec<u8>)>, String> {
+    let root = crate::userland::userland_root().join("lib");
+    let Ok(entries) = fs::read_dir(&root) else {
+        return Ok(Vec::new());
+    };
+
+    let mut libraries = Vec::new();
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+
+        // Symlinked names are how a loader finds a library ("libstdc++.so.6"), but the file behind
+        // the name is what has to be in the image. Both are added: one as content, one as a link.
+        let resolved = path.canonicalize().unwrap_or_else(|_| path.clone());
+        let bytes = match fs::read(&resolved) {
+            Ok(bytes) => bytes,
+            Err(_) => continue,
+        };
+
+        let real_name = resolved
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("library")
+            .to_owned();
+
+        if !libraries
+            .iter()
+            .any(|(existing, _): &(String, Vec<u8>)| *existing == real_name)
+        {
+            libraries.push((real_name.clone(), bytes.clone()));
+        }
+
+        if name != real_name {
+            libraries.push((name, bytes));
+        }
+    }
+
+    Ok(libraries)
+}
+
 pub fn default_userland() -> Option<PathBuf> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let path = workspace.join("target/x86_64-unknown-linux-musl/release/dome-userland");

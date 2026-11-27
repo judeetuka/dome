@@ -27,5 +27,7 @@ dome-obfuscation = { path = "../dome-obfuscation" }
 workspace = true
 
 [dev-dependencies]
+# Reading back what a build wrote: an archive's contents are asserted, not assumed.
+flate2 = "1"
 dome-net = { path = "../dome-net" }
 dome-image = { path = "../dome-image" }

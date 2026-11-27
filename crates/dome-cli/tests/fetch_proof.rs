@@ -88,7 +88,7 @@ fn a_chamber_fetches_its_own_package_manager() {
     let seconds = std::env::var("DOME_TIMEOUT_SECS")
         .ok()
         .and_then(|value| value.parse().ok())
-        .unwrap_or(20);
+        .unwrap_or(330);
     request.timeout = Duration::from_secs(seconds);
 
     let engine = LinuxEngine::open().expect("engine");
@@ -125,6 +125,18 @@ fn a_chamber_fetches_its_own_package_manager() {
         console.contains("installing from the published release index"),
         "the chamber never started installing its manager: {}",
         &console[console.len().saturating_sub(800)..]
+    );
+
+    // And the manager it installed is real: it ran, and it installed a tool with it.
+    assert!(
+        console.contains("installed 2026.") && console.contains("into /opt"),
+        "the manager was not installed from its release: {}",
+        &console[console.len().saturating_sub(800)..]
+    );
+    assert!(
+        console.contains("mise ✓ node@") || console.contains("installed node@"),
+        "the manager did not manage to install a tool: {}",
+        &console[console.len().saturating_sub(1200)..]
     );
 
     let _ = std::fs::remove_dir_all(&dir);

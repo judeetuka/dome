@@ -467,6 +467,7 @@ dependencies = [
  "dome-net",
  "dome-obfuscation",
  "dome-supervisor",
+ "flate2",
  "thiserror 2.0.21",
 ]
 

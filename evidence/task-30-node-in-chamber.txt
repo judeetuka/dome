@@ -1,0 +1,20 @@
+# a chamber installs its own package manager and a real toolchain
+
+# measured inside a chamber with no host files and no distribution:
+#   publisher states 86a5c3d8...            checksum from the publisher's own file
+#   56443058 bytes in 79.1s (697 KiB/s)     through the user-mode network
+#   installed 2026.11.14 (6 files) into /opt  unpacked by our own tar/gzip
+#   mise ✓ node@20.20.2                     node downloaded, extracted, executed
+
+# what a foundation had to carry for that to work, each learned from a failure:
+#   bin/coreutils + applet links        date, cut, sha256sum, sort ...
+#   bin/dome-userland + links           chmod, chown, env, id, whoami, sync
+#   lib/ld-musl-x86_64.so.1             a dynamically linked binary needs a loader
+#   lib/libstdc++.so.6, libgcc_s.so.1   node is C++ and needs the runtime
+#   usr/bin/env                          the path a shebang names
+#   lib/ as an archive entry             the unpacker does not invent parent directories
+
+# three failures that all looked like 'the network is broken' and were not:
+#   a halted guest never returns from KVM_RUN, so replies could not be delivered (heartbeat)
+#   a DNS answer larger than one frame must keep the first ADDRESS record, not the first record
+#   env must keep /bin and /usr/bin reachable, because installers hand it a PATH of one directory

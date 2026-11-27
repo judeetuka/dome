@@ -178,7 +178,7 @@ fn env(arguments: &[String]) -> i32 {
     }
 
     if rest.is_empty() {
-        for (name, value) in assignments {
+        for (name, value) in &assignments {
             println!("{name}={value}");
         }
         return 0;
@@ -187,14 +187,64 @@ fn env(arguments: &[String]) -> i32 {
     let mut command = std::process::Command::new(rest[0]);
     command.args(&rest[1..]);
 
-    for (name, value) in assignments {
+    // Every script that says #!/usr/bin/env assumes the system's own directories are reachable, and
+    // a caller that hands over a PATH of one tool's directory should not make "bash" unfindable. The
+    // inherited PATH is kept first, so a caller's choice still wins, and the OS directories are
+    // appended rather than substituted.
+    let path = std::env::var("PATH").unwrap_or_default();
+    let mut parts: Vec<&str> = path.split(':').filter(|part| !part.is_empty()).collect();
+
+    for directory in ["/bin", "/usr/bin"] {
+        if !parts.contains(&directory) {
+            parts.push(directory);
+        }
+    }
+
+    command.env("PATH", parts.join(":"));
+
+    for (name, value) in &assignments {
         command.env(name, value);
     }
 
     match command.status() {
         Ok(status) => status.code().unwrap_or(1),
         Err(error) => {
-            eprintln!("env: {error}");
+            // A tool's own bin directory is where its programs live, and a shebang of "env node"
+            // inside that directory assumes it. Falling back to the script's directory is what
+            // makes a self-contained tool runnable without a PATH.
+            if error.kind() == std::io::ErrorKind::NotFound
+                && !rest[0].contains('/')
+                && let Some(script) = rest.get(1)
+                && let Some(directory) = std::path::Path::new(script).parent()
+            {
+                let candidate = directory.join(rest[0]);
+
+                if candidate.is_file() {
+                    let mut retry = std::process::Command::new(&candidate);
+                    retry.args(&rest[1..]);
+
+                    for (name, value) in &assignments {
+                        retry.env(name, value);
+                    }
+
+                    return match retry.status() {
+                        Ok(status) => status.code().unwrap_or(1),
+                        Err(error) => {
+                            eprintln!("env: {error}");
+                            127
+                        }
+                    };
+                }
+            }
+
+            // Named in full: "No such file or directory" without the name and the search path is a
+            // report nobody can act on.
+            eprintln!(
+                "env: cannot run {:?} (PATH={:?}, args={:?}): {error}",
+                rest[0],
+                std::env::var("PATH").unwrap_or_else(|_| "(unset)".to_owned()),
+                rest.get(1)
+            );
             127
         }
     }
