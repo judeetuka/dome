@@ -296,6 +296,41 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
             .map_err(|error| error.to_string())?;
     }
 
+    // Who the chamber runs as. A chamber is the host's user inside a cage, so a project's files keep
+    // their owner instead of becoming root-owned.
+    if let Some(identity) = crate::identity::resolve(&recipe.user) {
+        image
+            .add(Entry::file(
+                crate::identity::Identity::PATH,
+                identity.contents().into_bytes(),
+            ))
+            .map_err(|error| error.to_string())?;
+
+        image
+            .add(Entry::directory(
+                crate::identity::home_dir(&identity)
+                    .to_string_lossy()
+                    .trim_start_matches('/'),
+            ))
+            .map_err(|error| error.to_string())?;
+    }
+
+    // The trust store, so a tool that speaks TLS does not have to trust its own bundled roots.
+    if let Some(bundle) = crate::trust::bundle() {
+        let bytes = fs::read(&bundle)
+            .map_err(|error| format!("cannot read {}: {error}", bundle.display()))?;
+
+        for directory in ["etc", "etc/ssl", "etc/ssl/certs"] {
+            image
+                .add(Entry::directory(directory))
+                .map_err(|error| error.to_string())?;
+        }
+
+        image
+            .add(Entry::file("etc/ssl/certs/ca-certificates.crt", bytes))
+            .map_err(|error| error.to_string())?;
+    }
+
     if let Some(workload) = options.workload.as_ref() {
         let bytes = fs::read(workload)
             .map_err(|error| format!("cannot read the workload {}: {error}", workload.display()))?;

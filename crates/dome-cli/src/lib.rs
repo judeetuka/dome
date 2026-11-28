@@ -8,12 +8,14 @@ use dome_host_linux::{HostReport, ProbeRoot};
 pub mod base;
 pub mod chambers;
 pub mod foundation_build;
+pub mod identity;
 pub mod kernel;
 pub mod kernel_build;
 pub mod mise_config;
 pub mod packaging;
 pub mod release;
 pub mod shell;
+pub mod trust;
 pub mod userland;
 
 /// Dome command-line entry point.

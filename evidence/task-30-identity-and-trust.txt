@@ -1,0 +1,20 @@
+# who a chamber runs as, and what it trusts
+
+# measured in-chamber:
+#   dome-init: running as iam (1000:1000) in /home/iam
+#
+# the identity is resolved at build time (the host is where the build happens) and recorded in
+# the image as /etc/dome/user: name:uid:gid:home. The init reads it, creates the home, chowns the
+# devices a user is entitled to, and becomes that user before running anything.
+
+# three things a normal boot does that a minimal one forgets, all found by running as a user:
+#   /dev/console and /dev/kmsg are root-only, so a dropped chamber cannot say anything
+#   /tmp is not world-writable, so every temporary file fails
+#   the trust store is not there, so mise warns it is trusting its own bundled roots
+
+# the trust store is data, copied from the host to /etc/ssl/certs/ca-certificates.crt with
+# SSL_CERT_FILE pointing at it. It does not need a package manager: a certificate bundle comes
+# from the distribution of certificates, not from a distribution of packages.
+
+# deliberately not supported: mise tasks (mise run), hooks, and [env]. They describe how a
+# developer works in a project, not what has to be installed for the project to exist.

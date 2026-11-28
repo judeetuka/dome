@@ -17,6 +17,9 @@ const EMBEDDED_WORKLOAD: &str = "/workload";
 fn main() {
     mount_devtmpfs();
 
+    // Who this chamber is, before anything runs as anybody.
+    assume_identity();
+
     // Anything the image needs to install for itself happens first: the installers are shell
     // scripts, so the shell has to be part of the image for this to be possible at all.
     run_bootstrap();
@@ -136,7 +139,7 @@ fn run_bootstrap() {
         // A child whose log has nowhere to go will die rather than work: give it a sink that
         // works, the kernel log, and fall back to a file if even that is unavailable.
         let mut command = std::process::Command::new("/usr/bin/dome-fetch");
-        command.arg("--install").arg("/opt");
+        command.arg("--install").arg(format!("{}/.local", home()));
 
         let sink = std::fs::OpenOptions::new()
             .write(true)
@@ -317,8 +320,8 @@ fn install_packages(packages: &[String]) {
     if let Ok(config) = std::fs::read_to_string("/etc/dome/mise.toml") {
         say("installing the configured tools");
 
-        let _ = std::fs::create_dir_all("/root");
-        if std::fs::write("/root/mise.toml", config).is_err() {
+        let _ = std::fs::create_dir_all(home());
+        if std::fs::write(format!("{}/mise.toml", home()), config).is_err() {
             say("cannot place the tool configuration");
             return;
         }
@@ -326,11 +329,11 @@ fn install_packages(packages: &[String]) {
         let mut command = std::process::Command::new("/opt/mise/bin/mise");
         command
             .arg("install")
-            .current_dir("/root")
-            .env("HOME", "/root")
-            .env("MISE_DATA_DIR", "/root/.local/share/mise")
-            .env("MISE_CONFIG_DIR", "/root/.config/mise")
-            .env("MISE_CACHE_DIR", "/root/.cache/mise");
+            .current_dir(home())
+            .env("HOME", home())
+            .env("MISE_DATA_DIR", format!("{}/.local/share/mise", home()))
+            .env("MISE_CONFIG_DIR", format!("{}/.config/mise", home()))
+            .env("MISE_CACHE_DIR", format!("{}/.cache/mise", home()));
 
         let sink = std::fs::OpenOptions::new()
             .write(true)
@@ -360,8 +363,8 @@ fn install_packages(packages: &[String]) {
         let mut reshim = std::process::Command::new("/opt/mise/bin/mise");
         reshim
             .arg("reshim")
-            .env("HOME", "/root")
-            .env("MISE_DATA_DIR", "/root/.local/share/mise");
+            .env("HOME", home())
+            .env("MISE_DATA_DIR", format!("{}/.local/share/mise", home()));
 
         if let Ok(sink) = std::fs::OpenOptions::new().write(true).open("/dev/kmsg")
             && let (Ok(out), Ok(err)) = (sink.try_clone(), sink.try_clone())
@@ -372,8 +375,8 @@ fn install_packages(packages: &[String]) {
 
         let _ = reshim.status();
 
-        let shims = "/root/.local/share/mise/shims";
-        let path = format!("/opt/mise/bin:{shims}:/bin:/usr/bin");
+        let shims = format!("{}/.local/share/mise/shims", home());
+        let path = format!("{}/.local/mise/bin:{shims}:/bin:/usr/bin", home());
         #[allow(unsafe_code)]
         // SAFETY: setting an environment variable before any thread is created is sound, and this
         // runs before the workload is executed.
@@ -387,7 +390,7 @@ fn install_packages(packages: &[String]) {
             // runs in, so it has to run where that configuration is.
             let version = std::process::Command::new(format!("{shims}/node"))
                 .arg("--version")
-                .current_dir("/root")
+                .current_dir(home())
                 .output();
 
             match version {
@@ -434,10 +437,10 @@ fn install_packages(packages: &[String]) {
         command
             .arg("install")
             .arg(spec)
-            .env("HOME", "/root")
-            .env("MISE_DATA_DIR", "/root/.local/share/mise")
-            .env("MISE_CONFIG_DIR", "/root/.config/mise")
-            .env("MISE_CACHE_DIR", "/root/.cache/mise");
+            .env("HOME", home())
+            .env("MISE_DATA_DIR", format!("{}/.local/share/mise", home()))
+            .env("MISE_CONFIG_DIR", format!("{}/.config/mise", home()))
+            .env("MISE_CACHE_DIR", format!("{}/.cache/mise", home()));
 
         let sink = std::fs::OpenOptions::new()
             .write(true)
@@ -470,6 +473,111 @@ fn install_packages(packages: &[String]) {
 ///
 /// /dev/console is the kernel's own console and works before anything else is mounted; stdout
 /// is a fallback for a run where the console device is absent.
+/// The identity this chamber runs as, as the image recorded it.
+///
+/// A chamber is the host's user inside a cage: the same numeric uid and gid, the same name, and a
+/// home of its own. Files then keep the owner a project expects, instead of becoming root-owned the
+/// moment a workload writes them.
+/// Where this chamber keeps its files: the user's home, which is the identity it runs as.
+fn home() -> String {
+    std::env::var("HOME").unwrap_or_else(|_| "/root".to_owned())
+}
+
+fn assume_identity() {
+    let Ok(text) = std::fs::read_to_string("/etc/dome/user") else {
+        // An image that records no identity runs as root, which is what a build-only image wants.
+        return;
+    };
+
+    let mut parts = text.trim().split(':');
+    let (Some(name), Some(uid), Some(gid), Some(home)) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        say("the recorded identity is not readable");
+        return;
+    };
+
+    let (Ok(uid), Ok(gid)) = (uid.parse::<u32>(), gid.parse::<u32>()) else {
+        say("the recorded identity has no numeric ids");
+        return;
+    };
+
+    // The home and the place packages go have to belong to this user before it is this user.
+    for directory in [
+        home.to_owned(),
+        format!("{home}/.local"),
+        format!("{home}/.cache"),
+        format!("{home}/.config"),
+    ] {
+        let _ = std::fs::create_dir_all(&directory);
+
+        let Ok(path) = std::ffi::CString::new(directory.clone()) else {
+            continue;
+        };
+
+        #[allow(unsafe_code)]
+        // SAFETY: the path is a valid NUL-terminated string for the duration of the call.
+        unsafe {
+            libc::chown(path.as_ptr(), uid, gid);
+        }
+    }
+
+    #[allow(unsafe_code)]
+    // SAFETY: setting the environment before any other thread exists is sound, and this runs
+    // before the workload is started.
+    unsafe {
+        std::env::set_var("HOME", home);
+        std::env::set_var(
+            "PATH",
+            format!("{home}/.local/bin:{home}/.local/share/mise/shims:/bin:/usr/bin"),
+        );
+        std::env::set_var("USER", name);
+        std::env::set_var("LOGNAME", name);
+
+        if std::path::Path::new("/etc/ssl/certs/ca-certificates.crt").is_file() {
+            std::env::set_var("SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt");
+        }
+    }
+
+    // The devices and directories a user is entitled to: the console and the kernel log they cannot
+    // open themselves, and a temporary directory that is actually writable. A normal boot does this,
+    // and skipping it gives a chamber that can run but cannot say anything.
+    for device in [
+        "/dev/console",
+        "/dev/kmsg",
+        "/dev/ttyS0",
+        "/dev/null",
+        "/dev/zero",
+    ] {
+        if let Ok(path) = std::ffi::CString::new(device) {
+            #[allow(unsafe_code)]
+            // SAFETY: the path is a valid NUL-terminated string for the duration of the call.
+            unsafe {
+                libc::chown(path.as_ptr(), uid, gid);
+            }
+        }
+    }
+
+    if let Ok(path) = std::ffi::CString::new("/tmp") {
+        #[allow(unsafe_code)]
+        // SAFETY: the path is a valid NUL-terminated string for the duration of the call.
+        unsafe {
+            libc::chown(path.as_ptr(), uid, gid);
+            libc::chmod(path.as_ptr(), 0o1777);
+        }
+    }
+
+    say(&format!("running as {name} ({uid}:{gid}) in {home}"));
+
+    #[allow(unsafe_code)]
+    // SAFETY: setgid then setuid, in that order, before exec; both are the process's own ids and
+    // neither can fail in a way that leaves a stale credential in use, because the caller is root.
+    unsafe {
+        if libc::setgid(gid) != 0 || libc::setuid(uid) != 0 {
+            say("cannot become the recorded identity; staying root");
+        }
+    }
+}
 fn say(message: &str) {
     // One-time diagnosis of the console device: if opening it fails, everything a workload prints
     // disappears without an error anywhere.

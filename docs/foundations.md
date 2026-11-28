@@ -534,3 +534,26 @@ What this does **not** yet do: tasks and hooks (@@mise run@@), environment varia
 mise.toml, and putting the installed tools on the PATH of the workload. The last one is the
 next piece: @@mise reshim@@ plus a shims directory on PATH is what makes @@node@@ a command rather
 than a path.
+
+## Who a chamber runs as
+
+The host's user, by default. A chamber is the host inside a cage, not a separate machine with its
+own accounts: the same name, the same numeric uid and gid, and a home of its own. Files a project
+writes keep their owner instead of becoming root-owned, which is the whole reason the identity is
+resolved at build time and recorded in the image as @@/etc/dome/user@@.
+
+Root remains available as @@[user] mode = "root"@@ for an image that installs packages and is then
+discarded, and @@mode = "custom"@@ for a fixed account.
+
+The image also carries a trust store (@@/etc/ssl/certs/ca-certificates.crt@@, copied from the host)
+and points @@SSL_CERT_FILE@@ at it, because a tool that speaks TLS should not have to trust only its
+own bundled roots. The default base does not need a package manager to get one: a certificate
+bundle is data, and it comes from the distribution of certificates rather than from a distribution
+of packages.
+
+## What is deliberately not supported
+
+mise's task runner (@@mise run@@), its hooks, and @@[env]@@ from a @@mise.toml@@ are not part of an image.
+They describe how a developer works in a project, not what has to be installed for the project to
+exist. A chamber installs tools; running tasks is the application's business, and the image stays
+smaller and more predictable for the choice.

@@ -314,10 +314,19 @@ fn service_managers_are_recognised_by_name() {
 // --- who the chamber runs as, and where the project lives ---
 
 #[test]
-fn root_is_the_default_user() {
+fn the_host_user_is_the_default() {
+    // A chamber is the host inside a cage: files keep their owner instead of becoming root-owned.
     let recipe = Recipe::from_toml("[foundation]\nname = \"app\"\n").expect("recipe");
-    assert_eq!(recipe.user, UserSpec::Root);
+    assert_eq!(recipe.user, UserSpec::Host);
     assert!(recipe.workspace.is_none());
+}
+
+#[test]
+fn root_is_available_when_asked_for() {
+    let recipe = Recipe::from_toml("[foundation]\nname = \"app\"\n\n[user]\nmode = \"root\"\n")
+        .expect("recipe");
+
+    assert_eq!(recipe.user, UserSpec::Root);
 }
 
 #[test]

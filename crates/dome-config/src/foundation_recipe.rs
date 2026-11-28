@@ -588,7 +588,7 @@ impl Recipe {
             build: Packages::default(),
             artifacts: Vec::new(),
             shell: None,
-            user: UserSpec::Root,
+            user: UserSpec::Host,
             workspace: None,
         }
     }
@@ -675,7 +675,10 @@ impl Recipe {
         }
 
         fn default_mode() -> String {
-            "none".to_owned()
+            // The host's user, because a chamber is the host inside a cage: files keep the owner a
+            // project expects instead of becoming root-owned. "root" stays available explicitly for
+            // an image that installs packages and is then discarded.
+            "host".to_owned()
         }
 
         #[derive(serde::Deserialize)]
@@ -749,9 +752,9 @@ impl Recipe {
             },
             artifacts: file.build.artifacts,
             user: match file.user {
-                None => UserSpec::Root,
+                None => UserSpec::Host,
                 Some(user) => match user.mode.as_str() {
-                    "none" => UserSpec::Root,
+                    "none" | "root" => UserSpec::Root,
                     "host" => UserSpec::Host,
                     "custom" => UserSpec::Custom {
                         name: if user.name.is_empty() {

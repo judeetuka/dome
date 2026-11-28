@@ -63,6 +63,10 @@ fn a_foundation_that_installs_carries_a_userland_and_a_runtime() {
         "usr/bin/env",
         // the tools, in the format the manager reads
         "etc/dome/mise.toml",
+        // who the chamber runs as
+        "etc/dome/user",
+        // and what it trusts when it speaks TLS
+        "etc/ssl/certs/ca-certificates.crt",
         // and the fetcher, which is how the chamber installs anything at all
         "usr/bin/dome-fetch",
     ] {

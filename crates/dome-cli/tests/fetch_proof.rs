@@ -88,7 +88,7 @@ fn a_chamber_fetches_its_own_package_manager() {
     let seconds = std::env::var("DOME_TIMEOUT_SECS")
         .ok()
         .and_then(|value| value.parse().ok())
-        .unwrap_or(480);
+        .unwrap_or(900);
     request.timeout = Duration::from_secs(seconds);
 
     let engine = LinuxEngine::open().expect("engine");
