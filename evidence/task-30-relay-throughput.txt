@@ -1,0 +1,24 @@
+# how fast a chamber can download, and what actually limited it
+
+# before: 4 KiB/s, then 415-902 KiB/s once a halted guest could be served at all.
+# after:  1780 KiB/s measured on the manager download (56,443,058 bytes in 31.0s).
+
+# what did NOT matter: how often the engine polls. It was 2ms, then 1ms, then 200us, and the
+# throughput moved only when the read size changed with it.
+
+# what mattered:
+#   - the relay read 16 KiB per poll and the engine only asked when its outbox was empty, so a
+#     pass moved 16 KiB and the poll loop became the bottleneck (256 KiB reads now)
+#   - the heartbeat exists so a halted guest can still be served; it is a floor, not a speed
+
+# and the failure the speed exposed, which is the useful part:
+#   the manager was installed into the user's home but executed from /opt - a leftover hardcoded
+#   path - so the chamber reported 'cannot run the manager: No such file or directory' after
+#   successfully installing 175 MB of it. The init now names the path and its size before running
+#   it, because 'missing' and 'not executable' read identically otherwise.
+
+# the whole chain, measured:
+#   running as iam (1000:1000) in /home/iam
+#   installed 2026.11.14 (6 files) into /home/iam/.local
+#   mise ✓ node@20.20.2  35.0s
+#   toolchain: node v20.20.2 (exit status: 0)

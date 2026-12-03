@@ -326,7 +326,9 @@ fn install_packages(packages: &[String]) {
             return;
         }
 
-        let mut command = std::process::Command::new("/opt/mise/bin/mise");
+        // The manager was installed into this chamber's own prefix, which is the user's home.
+        let mise = format!("{}/.local/mise/bin/mise", home());
+        let mut command = std::process::Command::new(&mise);
         command
             .arg("install")
             .current_dir(home())
@@ -334,6 +336,11 @@ fn install_packages(packages: &[String]) {
             .env("MISE_DATA_DIR", format!("{}/.local/share/mise", home()))
             .env("MISE_CONFIG_DIR", format!("{}/.config/mise", home()))
             .env("MISE_CACHE_DIR", format!("{}/.cache/mise", home()));
+
+        match std::fs::symlink_metadata(&mise) {
+            Ok(meta) => say(&format!("manager at {mise} ({} bytes)", meta.len())),
+            Err(error) => say(&format!("manager missing at {mise}: {error}")),
+        }
 
         let sink = std::fs::OpenOptions::new()
             .write(true)

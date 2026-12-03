@@ -128,7 +128,9 @@ impl TcpRelay for SocketRelay {
         }
         let connection = self.connections.get_mut(&flow)?;
 
-        let mut buffer = vec![0u8; 16 * 1024];
+        // Read as much as the socket has: the cost of a read is the call, not the bytes, and a
+        // download that moves 16 KiB per poll spends its time in the poll loop instead of on the wire.
+        let mut buffer = vec![0u8; 256 * 1024];
         match connection.stream.read(&mut buffer) {
             Ok(0) => {
                 // The far end closed.

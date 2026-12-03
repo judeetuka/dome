@@ -327,7 +327,9 @@ impl LinuxEngine {
                         break;
                     }
 
-                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    // Short enough that a reply does not wait for the guest's clock, long enough
+                    // that the engine is not a busy loop while nothing is happening.
+                    std::thread::sleep(std::time::Duration::from_micros(200));
                 }
             });
         }

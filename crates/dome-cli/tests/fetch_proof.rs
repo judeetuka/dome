@@ -128,8 +128,10 @@ fn a_chamber_fetches_its_own_package_manager() {
     );
 
     // And the manager it installed is real: it ran, and it installed a tool with it.
+    // Into the chamber's own prefix, which is the running user's home: the assertion names the
+    // install rather than one directory, because where it goes is a decision that moved once.
     assert!(
-        console.contains("installed 2026.") && console.contains("into /opt"),
+        console.contains("installed 2026.") && console.contains("into /home/"),
         "the manager was not installed from its release: {}",
         &console[console.len().saturating_sub(800)..]
     );
