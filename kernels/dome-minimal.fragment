@@ -14,6 +14,12 @@ CONFIG_VIRTIO_NET=y
 
 # Storage. A chamber's root is an initramfs, which is RAM; this is the disk that survives.
 CONFIG_VIRTIO_BLK=y
+
+# The file aperture: a host directory the chamber can mount. Builtin, because a mount must not
+# depend on a module being found in a filesystem that does not have one.
+CONFIG_NET_9P=y
+CONFIG_NET_9P_VIRTIO=y
+CONFIG_9P_FS=y
 CONFIG_BLK_DEV=y
 CONFIG_EXT4_FS=y
 # ext4's driver mounts ext2 and ext3 as well, which is what a small image wants to be.

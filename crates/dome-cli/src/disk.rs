@@ -3,9 +3,10 @@
 //! The root filesystem is an initramfs: RAM, gone when the chamber is. A disk is the part that
 //! survives, so it is created here, beside the image, and handed to the engine as a file.
 //!
-//! The filesystem is ext2 on purpose. It has no journal, which means a crash can lose the writes
-//! that were in flight - and in a sandbox that is the right trade: a journal costs space and
-//! writes to buy durability nobody asked for. The kernel's ext4 driver mounts it.
+//! The filesystem is ext4 with the journal switched off. It keeps what makes ext4 fast - extents
+//! instead of block maps, a multiblock allocator, htree directory indexing - and declines what a
+//! sandbox does not need: a journal, which costs a write on every metadata change to buy durability
+//! for the last one.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

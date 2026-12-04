@@ -569,3 +569,41 @@ cargo test -- --ignored          # the full end-to-end proof, when the network i
 
 Everything else builds images, parses recipes and drives the engine without a socket, so a machine
 with no connection - or a metered one - can still run the whole suite.
+
+## The filesystem a chamber writes to
+
+ext4, with the journal switched off (@@-O ^has_journal@@).
+
+The comparison that decided it: ext4 uses extents and a multiblock allocator, so a large file
+costs one record rather than one pointer per block, and it indexes directories with an htree, so a
+directory with many files stays fast. ext2's advantage is simpler metadata - which matters to the
+*formatter*, not to the guest. The journal is the part a sandbox can decline: it buys crash
+durability for the last metadata change, and pays for it on every change.
+
+Rejected, and why:
+
+| Filesystem | Why not |
+| --- | --- |
+| btrfs | cheap snapshots would suit chambers, but it is far too large to hand-roll |
+| F2FS | built for flash translation layers; a file image is not one |
+| FAT, exFAT | no permissions and no symlinks, so it cannot hold a project |
+| EROFS, squashfs | read-only; the right shape for an immutable base, not for writes |
+| XFS | extents and B+ trees like ext4, but a much larger implementation and no shrinking |
+
+The image is still formatted by the host's @@mke2fs@@ at build time. That is a build tool, in the
+same category as a compiler, and writing a formatter is a task of its own (T83) rather than a
+blocker: it changes what a *build* needs, not what a *chamber* can do.
+
+## The file aperture
+
+Two ways to show a host directory inside a chamber, and the choice is not a matter of taste:
+
+- **virtio-fs** needs a FUSE server on the host and a daemon to supervise it. It is the fastest
+  and the most faithful (it passes through the host's own semantics), at the cost of a second
+  process per aperture and a protocol far larger than the one we need.
+- **9p over virtio** is spoken by the kernel already (@@CONFIG_9P_FS@@); a server is a file
+  server we implement in the engine, in the same place as the network and block devices.
+
+This project takes **9p**, for the reason it takes everything else: the surface is ours, it is
+small enough to enumerate, and there is no daemon to trust. If the aperture ever needs to be as
+fast as virtio-fs, that is a measurement to make then, not a default to adopt now.
