@@ -557,3 +557,15 @@ mise's task runner (@@mise run@@), its hooks, and @@[env]@@ from a @@mise.toml@@
 They describe how a developer works in a project, not what has to be installed for the project to
 exist. A chamber installs tools; running tasks is the application's business, and the image stays
 smaller and more predictable for the choice.
+
+## Running the tests offline
+
+A plain @@cargo test@@ touches no network. The one test that installs a package manager into a
+chamber pulls about 100 MB (the manager's release, then a toolchain), so it is marked @@#[ignore]@@:
+
+```
+cargo test -- --ignored          # the full end-to-end proof, when the network is available
+```
+
+Everything else builds images, parses recipes and drives the engine without a socket, so a machine
+with no connection - or a metered one - can still run the whole suite.

@@ -22,6 +22,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 #[test]
+#[ignore = "downloads about 100 MB through the chamber; run with: cargo test -- --ignored"]
 fn a_chamber_fetches_its_own_package_manager() {
     let kernels = dome_cli::kernel::kernel_root();
     let Ok(kernel) = dome_cli::kernel::resolve(&kernels, "dome-minimal") else {
