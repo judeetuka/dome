@@ -532,6 +532,8 @@ pub struct Workspace {
 pub struct Recipe {
     /// Foundation name.
     pub name: String,
+    /// Disk to give the chamber, in MiB. Zero means the root lives in RAM and nothing survives.
+    pub storage_mib: u64,
     /// Which userland the image starts from.
     pub base: Base,
     /// Target architecture.
@@ -576,6 +578,7 @@ impl Recipe {
     pub fn bare(name: &str, arch: &str) -> Self {
         Self {
             name: name.to_owned(),
+            storage_mib: 0,
             base: Base::Default,
             arch: arch.to_owned(),
             kernel: "dome-minimal".to_owned(),
@@ -614,6 +617,9 @@ impl Recipe {
         #[derive(serde::Deserialize)]
         struct FoundationTable {
             name: String,
+            /// Disk to give the chamber, in MiB. Zero means no disk: a root in RAM only.
+            #[serde(default)]
+            storage_mib: u64,
             /// Which userland the image starts from. "default" is the one described in
             /// docs/foundations.md: a kernel, a shell, a Rust userland and a runtime, and nothing
             /// from a distribution.
@@ -724,6 +730,7 @@ impl Recipe {
 
         let recipe = Self {
             name: file.foundation.name,
+            storage_mib: file.foundation.storage_mib,
             base,
             arch: file.foundation.arch,
             kernel: file.foundation.kernel,

@@ -245,6 +245,14 @@ fn boot_inner(options: &RunOptions) -> Result<String, String> {
     request.timeout = options.timeout;
     if let Some(initramfs) = initramfs.as_ref() {
         request = request.with_initramfs(initramfs);
+
+        // A disk sits beside the image it belongs to. Finding it there rather than being told means
+        // a foundation directory is the whole description of a chamber.
+        let disk = initramfs.with_file_name(crate::disk::DISK_IMAGE);
+
+        if disk.is_file() {
+            request.disk = Some(disk);
+        }
     }
 
     let outcome = engine

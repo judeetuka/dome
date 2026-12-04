@@ -309,6 +309,28 @@ pub struct ChamberIo {
 }
 
 impl ChamberIo {
+    /// Attach a disk, in the next window after the ones already announced.
+    ///
+    /// The window is chosen by counting: a chamber always has a console and a network device, so a
+    /// disk is the one after them, and the kernel is told about it by the command line.
+    pub fn attach_disk(&mut self, image: &std::path::Path) -> Result<(), String> {
+        use crate::devices::virtio_blk::{FileBackend, VirtioBlk};
+
+        let backend = FileBackend::open(image)
+            .map_err(|error| format!("cannot open {}: {error}", image.display()))?;
+
+        let index = self.virtio_windows().len() as u64;
+        let base = VIRTIO_MMIO_BASE + index * VIRTIO_MMIO_SIZE;
+
+        self.devices
+            .add(Box::new(crate::devices::virtio_mmio::VirtioMmio::new(
+                base,
+                VirtioBlk::new(backend),
+            )));
+
+        Ok(())
+    }
+
     /// Push device input, which is the only way a reply that arrives later reaches the guest.
     /// Returns whether anything was delivered, so the caller can raise the interrupt.
     pub fn poll(&mut self, memory: &GuestMemory) -> bool {

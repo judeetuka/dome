@@ -17,6 +17,9 @@ const EMBEDDED_WORKLOAD: &str = "/workload";
 fn main() {
     mount_devtmpfs();
 
+    // Storage first: it needs root to mount, and it is a fact about the machine rather than the user.
+    mount_storage();
+
     // Who this chamber is, before anything runs as anybody.
     assume_identity();
 
@@ -485,6 +488,83 @@ fn install_packages(packages: &[String]) {
 /// A chamber is the host's user inside a cage: the same numeric uid and gid, the same name, and a
 /// home of its own. Files then keep the owner a project expects, instead of becoming root-owned the
 /// moment a workload writes them.
+/// Mount the disk at /data, if the chamber was given one.
+///
+/// The root filesystem is an initramfs: everything in it is RAM and disappears with the chamber.
+/// This is the part that does not, so it is mounted before the workload runs and owned by the user
+/// that will write to it.
+fn mount_storage() {
+    // The disk belongs to the chamber's user once it is mounted; before the identity is assumed,
+    // that identity is read from the same place the init will read it.
+    let (uid, gid) = std::fs::read_to_string("/etc/dome/user")
+        .ok()
+        .and_then(|text| {
+            let mut parts = text.trim().split(':');
+            let _name = parts.next()?;
+            let uid = parts.next()?.parse::<u32>().ok()?;
+            let gid = parts.next()?.parse::<u32>().ok()?;
+            Some((uid, gid))
+        })
+        .unwrap_or((0, 0));
+
+    // A kernel without the block device, or a chamber started with no disk, both look like this:
+    // no /dev/vda. That is not an error, it is a chamber without storage.
+    if !Path::new("/dev/vda").exists() {
+        return;
+    }
+
+    let _ = std::fs::create_dir_all("/data");
+
+    let source = std::ffi::CString::new("/dev/vda").expect("static");
+    let target = std::ffi::CString::new("/data").expect("static");
+    let kind = std::ffi::CString::new("ext4").expect("static");
+
+    #[allow(unsafe_code)]
+    // SAFETY: every pointer is a valid NUL-terminated string that outlives the call, and the
+    // optional arguments pointer is null, which the syscall accepts.
+    let mounted = unsafe {
+        libc::mount(
+            source.as_ptr(),
+            target.as_ptr(),
+            kind.as_ptr(),
+            0,
+            std::ptr::null(),
+        )
+    };
+
+    if mounted != 0 {
+        let error = std::io::Error::last_os_error();
+        say(&format!("cannot mount /dev/vda at /data: {error}"));
+        return;
+    }
+
+    // The disk belongs to the user the chamber runs as, or every write to it is a permission error.
+    if let Ok(path) = std::ffi::CString::new("/data") {
+        #[allow(unsafe_code)]
+        // SAFETY: as above: a valid NUL-terminated path, and ids that came from the image.
+        unsafe {
+            libc::chown(path.as_ptr(), uid, gid);
+        }
+    }
+
+    say("storage: /dev/vda is mounted at /data");
+
+    // Asked for by the kernel command line, because a probe that always runs is a file nobody asked
+    // for on a disk that is meant to be the chamber's.
+    if std::fs::read_to_string("/proc/cmdline")
+        .unwrap_or_default()
+        .contains("dome.storage_probe")
+    {
+        let marker = "/data/probe.txt";
+        let body = "written by the chamber, read by the host\n";
+
+        match std::fs::write(marker, body) {
+            Ok(()) => say(&format!("storage: wrote {} bytes to {marker}", body.len())),
+            Err(error) => say(&format!("storage: cannot write {marker}: {error}")),
+        }
+    }
+}
+
 /// Where this chamber keeps its files: the user's home, which is the identity it runs as.
 fn home() -> String {
     std::env::var("HOME").unwrap_or_else(|_| "/root".to_owned())
@@ -492,7 +572,9 @@ fn home() -> String {
 
 fn assume_identity() {
     let Ok(text) = std::fs::read_to_string("/etc/dome/user") else {
-        // An image that records no identity runs as root, which is what a build-only image wants.
+        // An image that records no identity runs as root, which is what a build-only image wants -
+        // but silence here once hid a file that was in the archive and not in the boot.
+        say("no identity is recorded, so this chamber runs as root");
         return;
     };
 

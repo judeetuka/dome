@@ -36,6 +36,8 @@ pub struct LaunchRequest {
     pub memory: MemorySize,
     /// Optional initramfs image.
     pub initramfs: Option<PathBuf>,
+    /// Optional disk image: the storage a chamber writes to, and the only thing that survives it.
+    pub disk: Option<PathBuf>,
     /// Kernel command line.
     pub cmdline: String,
     /// Apply the process cage before running the guest.
@@ -65,6 +67,7 @@ impl LaunchRequest {
             kernel: kernel.into(),
             memory,
             initramfs: None,
+            disk: None,
             cmdline: "console=ttyS0 earlyprintk=ttyS0 panic=1".to_owned(),
             cage: false,
             timeout: Duration::from_secs(60),
@@ -138,6 +141,20 @@ pub struct ExitCounts {
 /// and KVM injects on the same number through an irqfd.
 pub const VIRTIO_GSI: u32 = 5;
 
+/// Attach the disk a request names, if any.
+///
+/// Done here rather than in the caller because a disk is part of what a chamber is, not a detail of
+/// how one boot was started: a request that names one and a boot that ignores it is the kind of
+/// disagreement that looks like a broken image.
+fn attach_disk(request: &LaunchRequest, io: &mut ChamberIo) -> Result<(), EngineError> {
+    if let Some(image) = &request.disk {
+        io.attach_disk(image)
+            .map_err(|error| EngineError::Setup(error.to_string()))?;
+    }
+
+    Ok(())
+}
+
 /// Append the kernel parameters that make virtio-mmio windows discoverable.
 fn announce_devices(cmdline: &str, io: &ChamberIo) -> String {
     let mut effective = cmdline.to_owned();
@@ -208,6 +225,7 @@ impl LinuxEngine {
     /// This is a synchronous path with a wall-clock limit, not a chamber lifecycle: it
     /// exists so the pieces can be proven to work together before M4 adds scheduling.
     pub fn launch(&self, request: &LaunchRequest) -> Result<BootOutcome, EngineError> {
+        // Storage is attached inside launch_with, so a request that names a disk gets exactly one.
         self.launch_with(request, ChamberIo::with_console())
     }
 
@@ -221,6 +239,8 @@ impl LinuxEngine {
         request: &LaunchRequest,
         mut io: ChamberIo,
     ) -> Result<BootOutcome, EngineError> {
+        attach_disk(request, &mut io)?;
+
         let vm = self
             .kvm()
             .create_vm()

@@ -374,6 +374,17 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
         recipe.name,
         options.output.display()
     ));
+    // The disk, if the recipe asked for one. It is created after the image so a build that fails
+    // earlier does not leave a formatter's output behind as if it were finished.
+    if recipe.storage_mib > 0 {
+        let path = crate::disk::create(&options.output, recipe.storage_mib)?;
+        report.push_str(&format!(
+            "  disk:      {} ({} MiB)\n",
+            path.display(),
+            recipe.storage_mib
+        ));
+    }
+
     report.push_str(&format!("  kernel:    {} bytes\n", kernel_bytes.len()));
     report.push_str(&format!("  initramfs: {} bytes\n", archive.len()));
     report.push_str(&format!("  init:      {}\n", init.display()));

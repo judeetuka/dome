@@ -1,0 +1,21 @@
+# a chamber's writes outlive the chamber
+
+# measured, in one boot:
+#   virtio_blk virtio0: [vda] 65536 512-byte logical blocks (33.6 MB/32.0 MiB)
+#   dome-init: storage: /dev/vda is mounted at /data
+#   dome-init: storage: wrote 40 bytes to /data/probe.txt
+#
+# and the proof that matters: the string 'written by the chamber, read by the host' was found in
+# the image file on the host afterwards, by scanning the raw bytes.
+
+# the shape: a sparse ext2 image created at build time beside the initramfs, a virtio block device
+# in its own MMIO window, mount(2) in the init before dropping privileges, chown to the chamber's
+# user. ext2 rather than ext4 because a journal buys durability a sandbox does not need, and the
+# kernel's ext4 driver mounts it.
+
+# three faults found by running it, none of which the unit tests could see:
+#   - the disk was attached twice (once in launch, once in launch_with), so the guest saw vda and
+#     vdb; a request that names a disk now gets exactly one
+#   - the mount was inside the identity path, so a chamber with no identity file silently had no
+#     storage; storage is a fact about the machine, not the user, and is mounted first
+#   - a silent early return hid it: 'no identity is recorded' is now said out loud
