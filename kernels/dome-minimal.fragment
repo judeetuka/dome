@@ -11,6 +11,13 @@ CONFIG_VIRTIO_MMIO_CMDLINE_DEVICES=y
 
 # The network card, compiled in: a module is a file to place and a version to match.
 CONFIG_VIRTIO_NET=y
+
+# Storage. A chamber's root is an initramfs, which is RAM; this is the disk that survives.
+CONFIG_VIRTIO_BLK=y
+CONFIG_BLK_DEV=y
+CONFIG_EXT4_FS=y
+# ext4's driver mounts ext2 and ext3 as well, which is what a small image wants to be.
+CONFIG_EXT4_USE_FOR_EXT2=y
 CONFIG_NETDEVICES=y
 CONFIG_NET=y
 CONFIG_INET=y

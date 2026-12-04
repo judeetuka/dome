@@ -10,8 +10,10 @@
 
 pub mod cmos;
 pub mod uart16550;
+pub mod virtio_blk;
 pub mod virtio_mmio;
 pub mod virtio_net;
+pub(crate) mod virtqueue;
 
 use crate::devices::virtio_net::NetworkBackend;
 use crate::memory::GuestMemory;

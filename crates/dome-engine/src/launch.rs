@@ -142,10 +142,12 @@ pub const VIRTIO_GSI: u32 = 5;
 fn announce_devices(cmdline: &str, io: &ChamberIo) -> String {
     let mut effective = cmdline.to_owned();
 
+    // One parameter per window. The kernel's parser consumes the list, so a second device is a
+    // second parameter rather than a reason to stop announcing.
     for (base, size) in io.virtio_windows() {
         let parameter = format!("virtio_mmio.device={size}@{base:#x}:{VIRTIO_GSI}");
 
-        if !effective.contains("virtio_mmio.device=") {
+        if !effective.contains(&parameter) {
             effective.push(' ');
             effective.push_str(&parameter);
         }
