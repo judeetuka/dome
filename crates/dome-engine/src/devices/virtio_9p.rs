@@ -155,7 +155,7 @@ impl VirtioBackend for Virtio9p {
         // Writing a u32 there put the tag two bytes late, and the driver registered a tag beginning
         // with two NULs: the mount then reported "no channels available for device dome", which is
         // the least obvious way a two-byte mistake can be described.
-        let tag = b"domeaperture";
+        let tag = b"dome";
         let mut space = [0u8; 40];
         space[..2].copy_from_slice(&(tag.len() as u16).to_le_bytes());
         space[2..2 + tag.len()].copy_from_slice(tag);

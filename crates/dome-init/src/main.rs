@@ -17,10 +17,10 @@ const EMBEDDED_WORKLOAD: &str = "/workload";
 fn main() {
     mount_devtmpfs();
 
-    // Storage and the aperture first: they need root to mount, and they are facts about the machine
+    // Storage and the share first: they need root to mount, and they are facts about the machine
     // rather than about the user.
     mount_storage();
-    mount_aperture(uid_of_image(), gid_of_image());
+    mount_share(uid_of_image(), gid_of_image());
 
     // Who this chamber is, before anything runs as anybody.
     assume_identity();
@@ -634,31 +634,31 @@ fn mount_storage() {
     }
 }
 
-/// Mount the file aperture at /work, if the chamber was given one.
+/// Mount the file share at /work, if the chamber was given one.
 ///
 /// The mount is the only place a chamber can see the host's files, so it is a mount of one directory
 /// and nothing above it: the 9P server refuses anything that would leave it, which is what makes the
 /// keyhole a keyhole.
-fn mount_aperture(uid: u32, gid: u32) {
+fn mount_share(uid: u32, gid: u32) {
     // The device model is how a 9p mount finds its transport, so sysfs has to be there before the
-    // mount is attempted. Without it a chamber with an aperture looks exactly like one without.
+    // mount is attempted. Without it a chamber with an share looks exactly like one without.
     if !mount_sysfs() {
         return;
     }
 
     // The mount point is a build-time decision, so the image carries it.
-    let mount = std::fs::read_to_string("/etc/dome/aperture")
+    let mount = std::fs::read_to_string("/etc/dome/share")
         .map(|text| text.trim().to_owned())
         .unwrap_or_else(|_| "/work".to_owned());
 
     let _ = std::fs::create_dir_all(&mount);
 
-    let source = std::ffi::CString::new("domeaperture").expect("static");
+    let source = std::ffi::CString::new("dome").expect("static");
     let target = std::ffi::CString::new(mount.clone()).expect("the mount point is text");
     let kind = std::ffi::CString::new("9p").expect("static");
     let options = std::ffi::CString::new("trans=virtio,version=9p2000.L").expect("static");
 
-    // A chamber with no aperture must not wait for one: the driver's directory says whether a 9p
+    // A chamber with no share must not wait for one: the driver's directory says whether a 9p
     // device exists at all, and only a device that is still probing is worth waiting for.
     let has_device = std::fs::read_dir("/sys/bus/virtio/drivers/9pnet_virtio")
         .map(|entries| {
@@ -673,7 +673,7 @@ fn mount_aperture(uid: u32, gid: u32) {
     }
 
     // The device may still be probing when the init runs, and a mount that arrives too early says
-    // "no channels available" - which reads like a broken aperture rather than a race. So it waits,
+    // "no channels available" - which reads like a broken share rather than a race. So it waits,
     // briefly: a device that is bound is already there.
     let mut mounted = -1;
 
@@ -685,14 +685,14 @@ fn mount_aperture(uid: u32, gid: u32) {
         }
 
         if attempt == 0 {
-            say("aperture: waiting for the device to probe");
+            say("share: waiting for the device to probe");
         }
 
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
 
     if mounted != 0 {
-        // A chamber with no aperture looks like this too, so the reason is reported rather than
+        // A chamber with no share looks like this too, so the reason is reported rather than
         // swallowed: a mount that fails for a reason nobody can see costs a debugging session.
         let error = std::io::Error::last_os_error();
 
@@ -706,9 +706,9 @@ fn mount_aperture(uid: u32, gid: u32) {
                     .flatten()
                     .map(|entry| entry.file_name().to_string_lossy().into_owned())
                     .collect();
-                say(&format!("aperture: {path} -> {}", names.join(",")));
+                say(&format!("share: {path} -> {}", names.join(",")));
             } else {
-                say(&format!("aperture: {path} is not there"));
+                say(&format!("share: {path} is not there"));
             }
         }
 
@@ -717,7 +717,7 @@ fn mount_aperture(uid: u32, gid: u32) {
             .map(|mut entries| entries.next().is_some())
             .unwrap_or(false)
         {
-            say(&format!("aperture: cannot mount /work: {error}"));
+            say(&format!("share: cannot mount /work: {error}"));
         }
 
         return;
@@ -731,30 +731,23 @@ fn mount_aperture(uid: u32, gid: u32) {
         }
     }
 
-    say(&format!(
-        "aperture: the host directory is mounted at {mount}"
-    ));
+    say(&format!("share: the host directory is mounted at {mount}"));
 
     // Asked for by the kernel command line, like the storage probe: a chamber should not leave files
     // in a host directory unless it was asked to.
     if std::fs::read_to_string("/proc/cmdline")
         .unwrap_or_default()
-        .contains("dome.aperture_probe")
+        .contains("dome.share_probe")
     {
         match std::fs::read_to_string("/work/from-the-host.txt") {
-            Ok(text) => say(&format!(
-                "aperture: read {:?} through the mount",
-                text.trim()
-            )),
-            Err(error) => say(&format!("aperture: cannot read through the mount: {error}")),
+            Ok(text) => say(&format!("share: read {:?} through the mount", text.trim())),
+            Err(error) => say(&format!("share: cannot read through the mount: {error}")),
         }
 
-        let body = "written by the chamber, through the aperture";
+        let body = "written by the chamber, through the share";
         match std::fs::write("/work/from-the-chamber.txt", body) {
-            Ok(()) => say(&format!("aperture: wrote {} bytes back", body.len())),
-            Err(error) => say(&format!(
-                "aperture: cannot write through the mount: {error}"
-            )),
+            Ok(()) => say(&format!("share: wrote {} bytes back", body.len())),
+            Err(error) => say(&format!("share: cannot write through the mount: {error}")),
         }
     }
 }

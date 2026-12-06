@@ -13,6 +13,7 @@
 //! supported, and does the bookkeeping rather than leaving it to be discovered.
 
 use crate::ConfigError;
+use std::path::{Path, PathBuf};
 
 /// Which package manager fetches a package.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -523,7 +524,7 @@ pub enum UserSpec {
 pub struct Workspace {
     /// Absolute path inside the image.
     pub path: String,
-    /// Optional host path to map there, which is an aperture and subject to its rules.
+    /// Optional host path to show there, which is a share and subject to its rules.
     pub host: Option<String>,
 }
 
@@ -559,7 +560,7 @@ pub struct Recipe {
     /// The interactive shell, if the image has one.
     pub shell: Option<Shell>,
     /// The host directory shown inside the chamber, if the recipe asks for one.
-    pub aperture: Option<Aperture>,
+    pub share: Option<Share>,
     /// Who the chamber runs as.
     pub user: UserSpec,
     /// Where the project lives inside the chamber.
@@ -593,7 +594,7 @@ impl Recipe {
             build: Packages::default(),
             artifacts: Vec::new(),
             shell: None,
-            aperture: None,
+            share: None,
             user: UserSpec::Host,
             workspace: None,
         }
@@ -609,7 +610,7 @@ impl Recipe {
             #[serde(default)]
             build: BuildTable,
             shell: Option<ShellTable>,
-            aperture: Option<ApertureTable>,
+            share: Option<ShareTable>,
             user: Option<UserTable>,
             workspace: Option<WorkspaceTable>,
         }
@@ -668,11 +669,11 @@ impl Recipe {
         }
 
         #[derive(serde::Deserialize)]
-        struct ApertureTable {
-            /// The directory on the host.
-            host: String,
+        struct ShareTable {
+            /// The directory on the host: ".", "~/work", or an absolute path.
+            path: String,
             /// Where it appears inside the chamber.
-            mount: Option<String>,
+            at: Option<String>,
         }
 
         #[derive(serde::Deserialize)]
@@ -770,16 +771,14 @@ impl Recipe {
                 build
             },
             artifacts: file.build.artifacts,
-            aperture: match file.aperture {
+            share: match file.share {
                 None => None,
-                Some(aperture) => Some(
-                    Aperture::checked(&aperture.host, aperture.mount.as_deref()).map_err(
-                        |error| ConfigError::InvalidValue {
-                            field: "aperture",
-                            reason: error,
-                        },
-                    )?,
-                ),
+                Some(share) => Some(Share::checked(&share.path, share.at.as_deref()).map_err(
+                    |error| ConfigError::InvalidValue {
+                        field: "share",
+                        reason: error,
+                    },
+                )?),
             },
             user: match file.user {
                 None => UserSpec::Host,
@@ -1124,44 +1123,83 @@ impl Base {
     }
 }
 
-/// A host directory shown inside a chamber.
+/// A directory of the host, shown inside a chamber.
 ///
-/// An aperture is the one place a chamber can see the host's files, so it is declared rather than
-/// assumed: a recipe that names none has none, and the mount point is fixed so the image cannot be
-/// talked into putting it somewhere surprising.
+/// This is the one place a chamber can see the host's files, so it is declared rather than assumed:
+/// a recipe that names none has none. The path is written the way a person writes it - ".", "~/work",
+/// "../shared" - and is resolved once, at build time, against the recipe's own directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Aperture {
-    /// The directory on the host.
-    pub host: String,
+pub struct Share {
+    /// The directory on the host, as the recipe wrote it.
+    pub path: String,
     /// Where it appears inside the chamber.
-    pub mount: String,
+    pub at: String,
 }
 
-impl Aperture {
-    /// Where an aperture appears when a recipe does not say.
-    pub const DEFAULT_MOUNT: &'static str = "/work";
+impl Share {
+    /// Where a share appears when a recipe does not say.
+    pub const DEFAULT_AT: &'static str = "/work";
 
-    /// Check what a recipe wrote. A relative host path is refused because it would mean a different
-    /// directory depending on where a build ran, and a mount point outside the root is meaningless.
-    pub fn checked(host: &str, mount: Option<&str>) -> Result<Self, String> {
-        if host.trim().is_empty() {
-            return Err("an aperture needs a host directory".to_owned());
+    /// Check what a recipe wrote, without touching the file system.
+    pub fn checked(path: &str, at: Option<&str>) -> Result<Self, String> {
+        if path.trim().is_empty() {
+            return Err("a share needs a directory".to_owned());
         }
 
-        if !host.starts_with('/') {
-            return Err(format!(
-                "the aperture host {host:?} is not absolute, so it would mean a different directory depending on where the build ran"
-            ));
-        }
-
-        if mount.is_some_and(|mount| !mount.starts_with('/')) {
-            return Err("the aperture mount point is not absolute".to_owned());
+        if at.is_some_and(|at| !at.starts_with('/')) {
+            return Err(
+                "the mount point inside the chamber must be absolute, like /work".to_owned(),
+            );
         }
 
         Ok(Self {
-            host: host.to_owned(),
-            mount: mount.unwrap_or(Self::DEFAULT_MOUNT).to_owned(),
+            path: path.to_owned(),
+            at: at.unwrap_or(Self::DEFAULT_AT).to_owned(),
         })
+    }
+
+    /// The directory this share names, resolved against the recipe that wrote it.
+    ///
+    /// A relative path is relative to the recipe, never to the working directory: the same recipe has
+    /// to mean the same directory wherever it is run from. "~" is the user's home, because that is
+    /// what it means everywhere else.
+    pub fn directory(&self, recipe: &Path) -> Result<PathBuf, String> {
+        let base = recipe
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+
+        let expanded = if let Some(rest) = self.path.strip_prefix("~/") {
+            let home = std::env::var("HOME")
+                .map_err(|_| "cannot expand ~ because HOME is not set".to_owned())?;
+            PathBuf::from(home).join(rest)
+        } else if self.path == "~" {
+            PathBuf::from(
+                std::env::var("HOME")
+                    .map_err(|_| "cannot expand ~ because HOME is not set".to_owned())?,
+            )
+        } else {
+            PathBuf::from(&self.path)
+        };
+
+        let candidate = if expanded.is_absolute() {
+            expanded
+        } else {
+            base.join(expanded)
+        };
+
+        let resolved = candidate.canonicalize().map_err(|error| {
+            format!(
+                "cannot find the shared directory {}: {error}",
+                candidate.display()
+            )
+        })?;
+
+        if !resolved.is_dir() {
+            return Err(format!("{} is not a directory", resolved.display()));
+        }
+
+        Ok(resolved)
     }
 }
 

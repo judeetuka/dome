@@ -254,14 +254,14 @@ fn boot_inner(options: &RunOptions) -> Result<String, String> {
             request.disk = Some(disk);
         }
 
-        // The aperture is the one door in the wall, so it is read from the foundation the build
+        // The share is the one door in the wall, so it is read from the foundation the build
         // wrote rather than inferred: a directory that names none has none.
-        let record = initramfs.with_file_name("aperture");
+        let record = initramfs.with_file_name("share");
 
         if let Ok(text) = std::fs::read_to_string(&record)
             && let Some((host, _mount)) = text.trim().split_once(':')
         {
-            request.aperture = Some(std::path::PathBuf::from(host));
+            request.share = Some(std::path::PathBuf::from(host));
         }
     }
 

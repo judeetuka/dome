@@ -594,7 +594,7 @@ The image is still formatted by the host's @@mke2fs@@ at build time. That is a b
 same category as a compiler, and writing a formatter is a task of its own (T83) rather than a
 blocker: it changes what a *build* needs, not what a *chamber* can do.
 
-## The file aperture
+## The share
 
 Two ways to show a host directory inside a chamber, and the choice is not a matter of taste:
 
@@ -604,23 +604,28 @@ Two ways to show a host directory inside a chamber, and the choice is not a matt
 - **9p over virtio** is spoken by the kernel already (@@CONFIG_9P_FS@@); a server is a file
   server we implement in the engine, in the same place as the network and block devices.
 
-### Declaring an aperture
+### Declaring a share
 
-An aperture is declared, never assumed:
+A share is declared, never assumed:
 
 ```toml
-[aperture]
-host = "/home/dev/project"   # must be absolute
-mount = "/project"           # optional; /work otherwise
+[share]
+path = "."                 # ".", "~/project", "../shared", or an absolute path
+at = "/work"               # optional; /work otherwise
 ```
 
-A relative host is refused, because it would mean a different directory depending on where the build
-ran - exactly the quiet difference an aperture must not have.
+A path is written the way a person writes it and resolved once, at build time, **against the recipe's
+own directory** - never against the working directory, so the same recipe means the same directory
+wherever it is run from. `~` is the user's home, because that is what it means everywhere else. The
+mount point inside the chamber must be absolute.
 
-The build writes two halves of one fact: the image carries the mount point at
-@@/etc/dome/aperture@@, and the foundation directory carries a record of which host directory belongs
-there. A directory can travel between machines; a host path inside an image cannot. The launcher
-reads that record, the same way it finds a disk beside the initramfs.
+The build writes two halves of one fact: the image carries the mount point at `/etc/dome/share`, and
+the foundation directory records which host directory belongs there, resolved. A directory can travel
+between machines; a host path inside an image cannot. The launcher reads that record, the same way it
+finds a disk beside the initramfs.
+
+The architecture calls this an aperture - the one door in the wall. The configuration says "share",
+because that is the word a person uses.
 
 This project takes **9p**, for the reason it takes everything else: the surface is ours, it is
 small enough to enumerate, and there is no daemon to trust. If the aperture ever needs to be as

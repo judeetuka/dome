@@ -296,6 +296,31 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
             .map_err(|error| error.to_string())?;
     }
 
+    // A share of the host, if the recipe asks for one. Resolved here, once, against the recipe:
+    // ".", "~/work" and "/srv/project" all become one absolute directory, which the launch records.
+    // The image itself only learns where to mount.
+    if let Some(share) = &recipe.share {
+        let directory = share.directory(&options.recipe)?;
+
+        image
+            .add(Entry::file(
+                "etc/dome/share",
+                format!("{}\n", share.at).into_bytes(),
+            ))
+            .map_err(|error| error.to_string())?;
+
+        // The directory may not exist yet: the image is written later in the build, and a record is
+        // no reason to depend on that order.
+        std::fs::create_dir_all(&options.output)
+            .map_err(|error| format!("cannot create {}: {error}", options.output.display()))?;
+
+        std::fs::write(
+            options.output.join("share"),
+            format!("{}:{}\n", directory.display(), share.at),
+        )
+        .map_err(|error| format!("cannot record the share: {error}"))?;
+    }
+
     // Who the chamber runs as. A chamber is the host's user inside a cage, so a project's files keep
     // their owner instead of becoming root-owned.
     if let Some(identity) = crate::identity::resolve(&recipe.user) {
@@ -382,29 +407,6 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
             "  disk:      {} ({} MiB)\n",
             path.display(),
             recipe.storage_mib
-        ));
-    }
-
-    if let Some(aperture) = &recipe.aperture {
-        // Two halves of one fact: the image knows where the mount point is, and the foundation
-        // directory records which host directory the launcher should show there. A directory can
-        // travel; a host path in an image cannot.
-        image
-            .add(Entry::file(
-                "etc/dome/aperture",
-                format!("{}\n", aperture.mount).into_bytes(),
-            ))
-            .map_err(|error| error.to_string())?;
-
-        std::fs::write(
-            options.output.join("aperture"),
-            format!("{}:{}\n", aperture.host, aperture.mount),
-        )
-        .map_err(|error| format!("cannot record the aperture: {error}"))?;
-
-        report.push_str(&format!(
-            "  aperture:  {} -> {}\n",
-            aperture.host, aperture.mount
         ));
     }
 

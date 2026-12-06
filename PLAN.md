@@ -1,5 +1,10 @@
 # Dome — Full Implementation Plan (M1→M9)
 
+## Rules
+
+- `.rules/prior-art.md` - learn from the systems that came before.
+- `.rules/keep-it-simple.md` - the simplest thing that works is the thing we ship.
+
 ## Tracking
 
 The task state lives in the **Timeline** (tree tree-f62490d852408070): every wave from
