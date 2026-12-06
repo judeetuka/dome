@@ -48,6 +48,7 @@ fn a_chamber_reads_a_host_directory_through_the_aperture() {
     let mut request = LaunchRequest::new(&kernel, MemorySize::from_mib(512).expect("memory"));
     request = request.with_initramfs(output.join(FOUNDATION_INITRAMFS));
     request.aperture = Some(shared.clone());
+    request.cmdline.push_str(" dome.aperture_probe=1");
     request.timeout = std::time::Duration::from_secs(45);
 
     let engine = LinuxEngine::open().expect("the engine");
@@ -58,6 +59,17 @@ fn a_chamber_reads_a_host_directory_through_the_aperture() {
         console.contains("aperture: the host directory is mounted at /work"),
         "the aperture was never mounted: {console}"
     );
+
+    // Reading through the mount: the chamber saw the host's file, byte for byte.
+    assert!(
+        console.contains("aperture: read \"seen through the aperture\""),
+        "the chamber did not read the host file through the aperture: {console}"
+    );
+
+    // Writing through the mount: the host has the chamber's file, and the aperture is where it went.
+    let written = std::fs::read_to_string(shared.join("from-the-chamber.txt"))
+        .expect("the chamber's write reached the host directory");
+    assert_eq!(written, "written by the chamber, through the aperture");
 
     // And the mount is a keyhole: the aperture only shows the directory it was given.
     assert!(Path::new(&shared.join("from-the-host.txt")).is_file());

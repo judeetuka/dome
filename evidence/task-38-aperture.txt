@@ -1,0 +1,26 @@
+# the file aperture, working
+
+# measured in a chamber:
+#   dome-init: aperture: the host directory is mounted at /work
+#   dome-init: aperture: read "seen through the aperture" through the mount
+#   dome-init: aperture: wrote 43 bytes back
+# and the test then read that file from the HOST side of the directory, with the exact bytes the
+# chamber wrote. One mount, two directions.
+
+# the protocol is 9P2000.L, because that is what the kernel client speaks and it refuses to fall
+# back to base 9P2000. Implemented: Tversion, Tattach, Twalk, Tlopen, Tlcreate, Tread, Twrite,
+# Tgetattr, Treaddir, Tfsync, Tclunk, Tstatfs, plus the base messages for completeness.
+
+# five faults, and each one was invisible in its own way:
+#   1. VIRTIO_9P_MOUNT_TAG (feature bit 0) not offered - probe failed with EINVAL
+#   2. the tag written at offset 4 when the struct is __virtio16 tag_len then tag: the driver read
+#      'do' of 'dome' as a length and said 'mount tag too long (28516 bytes)'
+#   3. /sys not mounted in the init, so the aperture path returned before trying
+#   4. the reply written into the REQUEST buffer instead of the response buffer: the kernel read its
+#      own untouched memory, decided the protocol was broken, and retried the mount forever while
+#      our server cheerfully answered every message
+#   5. a test helper keyed its scratch directory by process id, so parallel tests deleted each
+#      other's files
+
+# the boundary, which is the point of the whole feature: every name is resolved inside the root and
+# refused if it escapes; '..' is refused rather than resolved. A test asserts exactly that.

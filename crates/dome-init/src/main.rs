@@ -651,7 +651,7 @@ fn mount_aperture(uid: u32, gid: u32) {
     let source = std::ffi::CString::new("domeaperture").expect("static");
     let target = std::ffi::CString::new("/work").expect("static");
     let kind = std::ffi::CString::new("9p").expect("static");
-    let options = std::ffi::CString::new("trans=virtio").expect("static");
+    let options = std::ffi::CString::new("trans=virtio,version=9p2000.L").expect("static");
 
     // The device may still be probing when the init runs, and a mount that arrives too early says
     // "no channels available" - which reads like a broken aperture rather than a race. So it waits.
@@ -712,6 +712,29 @@ fn mount_aperture(uid: u32, gid: u32) {
     }
 
     say("aperture: the host directory is mounted at /work");
+
+    // Asked for by the kernel command line, like the storage probe: a chamber should not leave files
+    // in a host directory unless it was asked to.
+    if std::fs::read_to_string("/proc/cmdline")
+        .unwrap_or_default()
+        .contains("dome.aperture_probe")
+    {
+        match std::fs::read_to_string("/work/from-the-host.txt") {
+            Ok(text) => say(&format!(
+                "aperture: read {:?} through the mount",
+                text.trim()
+            )),
+            Err(error) => say(&format!("aperture: cannot read through the mount: {error}")),
+        }
+
+        let body = "written by the chamber, through the aperture";
+        match std::fs::write("/work/from-the-chamber.txt", body) {
+            Ok(()) => say(&format!("aperture: wrote {} bytes back", body.len())),
+            Err(error) => say(&format!(
+                "aperture: cannot write through the mount: {error}"
+            )),
+        }
+    }
 }
 
 /// Where this chamber keeps its files: the user's home, which is the identity it runs as.

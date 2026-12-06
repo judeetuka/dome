@@ -59,11 +59,40 @@ impl Virtio9p {
                 server.handle(&request)
             };
 
-            // The reply goes into the chain's buffers from the start. The kernel lends a writable
-            // buffer for the answer, so a reply larger than it is truncated rather than written past
-            // the end of what the guest offered.
+            if std::env::var("DOME_9P_DEBUG").is_ok() {
+                let hex = |bytes: &[u8]| -> String {
+                    bytes
+                        .iter()
+                        .take(40)
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect()
+                };
+
+                eprintln!(
+                    "9p-debug kind={} request=[{}] reply=[{}]",
+                    request.get(4).copied().unwrap_or(0),
+                    hex(&request),
+                    hex(&reply)
+                );
+            }
+
+            // A 9P chain is the request buffer followed by the buffer the answer goes in. Writing
+            // the reply into the first buffer instead is silent and fatal: the kernel reads its own
+            // untouched memory, decides the protocol is broken, and retries the whole mount.
             let mut written = 0u32;
             let mut at = head;
+
+            if let Some(first) = descriptor(memory, state, head) {
+                if first.flags & descriptor_flags::NEXT == 0 {
+                    // No response buffer: there is nowhere to answer, so the request is retired with
+                    // nothing rather than with an answer written over the question.
+                    self.used = push_used(memory, state, self.used, head, 0);
+                    self.served += 1;
+                    continue;
+                }
+
+                at = first.next;
+            }
 
             for _ in 0..state.num {
                 let Some(buffer) = descriptor(memory, state, at) else {

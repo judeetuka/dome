@@ -36,13 +36,19 @@ pub mod kind {
     pub const RCLUNK: u8 = 121;
     pub const TREMOVE: u8 = 122;
     pub const RREMOVE: u8 = 123;
+    pub const TLOPEN: u8 = 12;
+    pub const TLCREATE: u8 = 14;
+    pub const TGETATTR: u8 = 24;
+    pub const TREADDIR: u8 = 40;
+    pub const TFSYNC: u8 = 50;
+    pub const TSTATFS: u8 = 8;
     pub const TSTAT: u8 = 124;
     pub const RSTAT: u8 = 125;
     pub const TWSTAT: u8 = 126;
 }
 
 /// The version string this server speaks.
-const VERSION: &str = "9P2000";
+const VERSION: &str = "9P2000.L";
 
 /// One open file or directory on the host.
 #[derive(Debug)]
@@ -88,6 +94,10 @@ impl Server {
         match self.dispatch(kind, body) {
             Ok(reply) => frame(kind + 1, tag, &reply),
             Err(error) => {
+                if std::env::var("DOME_9P_DEBUG").is_ok() {
+                    eprintln!("9p-debug refused kind={kind}: {error}");
+                }
+
                 let mut body = Vec::new();
                 put_string(&mut body, &error);
                 frame(kind::RLERROR, tag, &body)
@@ -102,12 +112,20 @@ impl Server {
         match kind {
             kind::TVERSION => {
                 let msize = reader.u32()?;
-                let _version = reader.string()?;
+                let requested = reader.string()?;
+
+                // The kernel asks for 9P2000.L and refuses a server that answers in base 9P2000, so
+                // the version is echoed in the dialect it asked for.
+                let answer = if requested.contains("9P2000.L") {
+                    VERSION
+                } else {
+                    "9P2000"
+                };
 
                 // The kernel asks for a version and a message size; agreeing is how the conversation
                 // starts, and refusing an unknown version is how it ends politely.
                 reply.extend_from_slice(&msize.min(64 * 1024).to_le_bytes());
-                put_string(&mut reply, VERSION);
+                put_string(&mut reply, answer);
             }
             kind::TAUTH => return Err("authentication is not offered".to_owned()),
             kind::TATTACH => {
@@ -115,6 +133,8 @@ impl Server {
                 let _afid = reader.u32()?;
                 let _uname = reader.string()?;
                 let _aname = reader.string()?;
+                // 9P2000.L adds the numeric user; a base attach has no such field.
+                let _n_uname = reader.u32().unwrap_or(0);
 
                 self.fids.insert(
                     fid,
@@ -218,6 +238,96 @@ impl Server {
                 file.write_all(data).map_err(|error| error.to_string())?;
 
                 reply.extend_from_slice(&count.to_le_bytes());
+            }
+            kind::TLOPEN => {
+                let fid = reader.u32()?;
+                let flags = reader.u32()?;
+
+                // .L flags are the host's own open(2) bits, which is one reason this dialect is
+                // easier to be faithful in than base 9P.
+                let entry = self.fids.get_mut(&fid).ok_or("no such fid")?;
+                let qid = qid_of(&entry.path)?;
+                entry.open = Some(open_with_flags(&entry.path, flags)?);
+                entry.offset = 0;
+
+                put_qid(&mut reply, &qid);
+                reply.extend_from_slice(&(64 * 1024u32).to_le_bytes());
+            }
+            kind::TLCREATE => {
+                let fid = reader.u32()?;
+                let name = reader.string()?;
+                let flags = reader.u32()?;
+                let mode = reader.u32()?;
+                let _gid = reader.u32()?;
+
+                let entry = self.fids.get(&fid).ok_or("no such fid")?;
+                let path = resolve_inside(&self.root, &entry.path, &name)?;
+
+                let file = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(flags & 0o100 != 0)
+                    .open(&path)
+                    .map_err(|error| format!("cannot create {}: {error}", path.display()))?;
+
+                use std::os::unix::fs::PermissionsExt;
+                let _ =
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode & 0o777));
+
+                let qid = qid_of(&path)?;
+
+                if let Some(entry) = self.fids.get_mut(&fid) {
+                    entry.path = path;
+                    entry.open = Some(file);
+                    entry.offset = 0;
+                }
+
+                put_qid(&mut reply, &qid);
+                reply.extend_from_slice(&(64 * 1024u32).to_le_bytes());
+            }
+            kind::TGETATTR => {
+                let fid = reader.u32()?;
+                let entry = self.fids.get(&fid).ok_or("no such fid")?;
+                encode_attr(&mut reply, &entry.path)?;
+            }
+            kind::TREADDIR => {
+                let fid = reader.u32()?;
+                let _offset = reader.u64()?;
+                let count = reader.u32()?;
+
+                let entry = self.fids.get_mut(&fid).ok_or("no such fid")?;
+                let mut buffer = vec![0u8; count.min(64 * 1024) as usize];
+                let (written, consumed) =
+                    directory_entries(&entry.path, entry.offset, &mut buffer)?;
+                entry.offset += consumed;
+
+                reply.extend_from_slice(&(written as u32).to_le_bytes());
+                reply.extend_from_slice(&buffer[..written]);
+            }
+            kind::TFSYNC => {
+                let fid = reader.u32()?;
+                let _datasync = reader.u32()?;
+
+                if let Some(entry) = self.fids.get_mut(&fid)
+                    && let Some(file) = entry.open.as_mut()
+                {
+                    file.sync_all().map_err(|error| error.to_string())?;
+                }
+            }
+            kind::TSTATFS => {
+                // Plausible numbers rather than the host's real ones: a chamber that could read the
+                // host's free space would learn about the host.
+                let _fid = reader.u32()?;
+                reply.extend_from_slice(&0x0102_1997u32.to_le_bytes());
+                reply.extend_from_slice(&4096u32.to_le_bytes());
+                reply.extend_from_slice(&1024u64.to_le_bytes());
+                reply.extend_from_slice(&512u64.to_le_bytes());
+                reply.extend_from_slice(&512u64.to_le_bytes());
+                reply.extend_from_slice(&1024u64.to_le_bytes());
+                reply.extend_from_slice(&512u64.to_le_bytes());
+                reply.extend_from_slice(&0u64.to_le_bytes());
+                reply.extend_from_slice(&255u32.to_le_bytes());
             }
             kind::TCLUNK => {
                 let fid = reader.u32()?;
@@ -385,6 +495,100 @@ fn encode_stat(out: &mut Vec<u8>, path: &Path) -> Result<(), String> {
     out.extend_from_slice(&body);
 
     Ok(())
+}
+
+fn open_with_flags(path: &Path, flags: u32) -> Result<std::fs::File, String> {
+    let write = flags & 0o3 != 0;
+    let truncate = flags & 0o100 != 0;
+
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(write);
+
+    if truncate {
+        options.truncate(true);
+    }
+
+    options
+        .open(path)
+        .map_err(|error| format!("cannot open {}: {error}", path.display()))
+}
+
+/// Rgetattr: the message the kernel uses for every stat.
+fn encode_attr(out: &mut Vec<u8>, path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+
+    const MODE: u64 = 0x001;
+    const NLINK: u64 = 0x002;
+    const UID: u64 = 0x004;
+    const GID: u64 = 0x008;
+    const RDEV: u64 = 0x010;
+    const ATIME: u64 = 0x020;
+    const MTIME: u64 = 0x040;
+    const CTIME: u64 = 0x080;
+    const INO: u64 = 0x100;
+    const SIZE: u64 = 0x200;
+    const BLOCKS: u64 = 0x400;
+    const BASIC: u64 =
+        MODE | NLINK | UID | GID | RDEV | ATIME | MTIME | CTIME | INO | SIZE | BLOCKS;
+
+    let meta = std::fs::metadata(path).map_err(|error| format!("cannot stat: {error}"))?;
+    let qid = qid_of(path)?;
+
+    out.extend_from_slice(&BASIC.to_le_bytes());
+    put_qid(out, &qid);
+    out.extend_from_slice(&meta.mode().to_le_bytes());
+    out.extend_from_slice(&meta.uid().to_le_bytes());
+    out.extend_from_slice(&meta.gid().to_le_bytes());
+    out.extend_from_slice(&meta.nlink().to_le_bytes());
+    out.extend_from_slice(&meta.rdev().to_le_bytes());
+    out.extend_from_slice(&meta.size().to_le_bytes());
+    out.extend_from_slice(&4096u64.to_le_bytes());
+    out.extend_from_slice(&meta.blocks().to_le_bytes());
+    out.extend_from_slice(&meta.atime().to_le_bytes());
+    out.extend_from_slice(&meta.atime_nsec().to_le_bytes());
+    out.extend_from_slice(&meta.mtime().to_le_bytes());
+    out.extend_from_slice(&meta.mtime_nsec().to_le_bytes());
+    out.extend_from_slice(&meta.ctime().to_le_bytes());
+    out.extend_from_slice(&meta.ctime_nsec().to_le_bytes());
+    // No birth time, and saying zero is honest where repeating the mtime would not be.
+    out.extend_from_slice(&0u64.to_le_bytes());
+    out.extend_from_slice(&0u64.to_le_bytes());
+    out.extend_from_slice(&0u64.to_le_bytes());
+    out.extend_from_slice(&0u64.to_le_bytes());
+
+    Ok(())
+}
+
+/// Directory entries as .L expects them: qid, offset, type, name.
+fn directory_entries(dir: &Path, offset: u64, buffer: &mut [u8]) -> Result<(usize, u64), String> {
+    let entries: Vec<_> = std::fs::read_dir(dir)
+        .map_err(|error| format!("cannot read {}: {error}", dir.display()))?
+        .flatten()
+        .collect();
+
+    let mut written = 0;
+    let mut consumed = 0;
+
+    for (index, entry) in entries.iter().enumerate().skip(offset as usize) {
+        let qid = qid_of(&entry.path())?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+
+        let mut encoded = Vec::new();
+        put_qid(&mut encoded, &qid);
+        encoded.extend_from_slice(&(index as u64).to_le_bytes());
+        encoded.push(if qid.type_byte & 0x80 != 0 { 4 } else { 8 });
+        put_string(&mut encoded, &name);
+
+        if written + encoded.len() > buffer.len() {
+            break;
+        }
+
+        buffer[written..written + encoded.len()].copy_from_slice(&encoded);
+        written += encoded.len();
+        consumed += 1;
+    }
+
+    Ok((written, consumed))
 }
 
 fn split(message: &[u8]) -> Option<(u8, u16, &[u8])> {

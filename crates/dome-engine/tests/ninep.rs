@@ -5,7 +5,12 @@ use std::path::PathBuf;
 use dome_engine::ninep::Server;
 
 fn scratch() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("dome-9p-{}", std::process::id()));
+    // A directory per test, not per process: tests share a process, and a shared directory means one
+    // test's cleanup wipes another test's files while it runs.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+    let dir = std::env::temp_dir().join(format!("dome-9p-{}-{unique}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
     dir
@@ -95,9 +100,11 @@ fn a_file_can_be_walked_opened_and_read() {
         "one name walked"
     );
 
+    // 9P2000.L opens with Tlopen(12) and host-style flags; Topen(112) is the base message.
     let mut open = 2u32.to_le_bytes().to_vec();
-    open.push(0);
-    server.handle(&message(112, 1, &open));
+    open.extend(0u32.to_le_bytes());
+    let opened = server.handle(&message(12, 1, &open));
+    assert_eq!(opened[4], 13, "Rlopen answers Tlopen");
 
     let mut read = 2u32.to_le_bytes().to_vec();
     read.extend(0u64.to_le_bytes());
