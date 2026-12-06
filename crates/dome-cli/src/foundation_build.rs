@@ -385,6 +385,29 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
         ));
     }
 
+    if let Some(aperture) = &recipe.aperture {
+        // Two halves of one fact: the image knows where the mount point is, and the foundation
+        // directory records which host directory the launcher should show there. A directory can
+        // travel; a host path in an image cannot.
+        image
+            .add(Entry::file(
+                "etc/dome/aperture",
+                format!("{}\n", aperture.mount).into_bytes(),
+            ))
+            .map_err(|error| error.to_string())?;
+
+        std::fs::write(
+            options.output.join("aperture"),
+            format!("{}:{}\n", aperture.host, aperture.mount),
+        )
+        .map_err(|error| format!("cannot record the aperture: {error}"))?;
+
+        report.push_str(&format!(
+            "  aperture:  {} -> {}\n",
+            aperture.host, aperture.mount
+        ));
+    }
+
     report.push_str(&format!("  kernel:    {} bytes\n", kernel_bytes.len()));
     report.push_str(&format!("  initramfs: {} bytes\n", archive.len()));
     report.push_str(&format!("  init:      {}\n", init.display()));

@@ -253,6 +253,16 @@ fn boot_inner(options: &RunOptions) -> Result<String, String> {
         if disk.is_file() {
             request.disk = Some(disk);
         }
+
+        // The aperture is the one door in the wall, so it is read from the foundation the build
+        // wrote rather than inferred: a directory that names none has none.
+        let record = initramfs.with_file_name("aperture");
+
+        if let Ok(text) = std::fs::read_to_string(&record)
+            && let Some((host, _mount)) = text.trim().split_once(':')
+        {
+            request.aperture = Some(std::path::PathBuf::from(host));
+        }
     }
 
     let outcome = engine

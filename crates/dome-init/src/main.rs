@@ -646,10 +646,15 @@ fn mount_aperture(uid: u32, gid: u32) {
         return;
     }
 
-    let _ = std::fs::create_dir_all("/work");
+    // The mount point is a build-time decision, so the image carries it.
+    let mount = std::fs::read_to_string("/etc/dome/aperture")
+        .map(|text| text.trim().to_owned())
+        .unwrap_or_else(|_| "/work".to_owned());
+
+    let _ = std::fs::create_dir_all(&mount);
 
     let source = std::ffi::CString::new("domeaperture").expect("static");
-    let target = std::ffi::CString::new("/work").expect("static");
+    let target = std::ffi::CString::new(mount.clone()).expect("the mount point is text");
     let kind = std::ffi::CString::new("9p").expect("static");
     let options = std::ffi::CString::new("trans=virtio,version=9p2000.L").expect("static");
 
@@ -703,7 +708,7 @@ fn mount_aperture(uid: u32, gid: u32) {
         return;
     }
 
-    if let Ok(path) = std::ffi::CString::new("/work") {
+    if let Ok(path) = std::ffi::CString::new(mount.clone()) {
         #[allow(unsafe_code)]
         // SAFETY: a valid NUL-terminated path and ids read from the image.
         unsafe {
@@ -711,7 +716,9 @@ fn mount_aperture(uid: u32, gid: u32) {
         }
     }
 
-    say("aperture: the host directory is mounted at /work");
+    say(&format!(
+        "aperture: the host directory is mounted at {mount}"
+    ));
 
     // Asked for by the kernel command line, like the storage probe: a chamber should not leave files
     // in a host directory unless it was asked to.

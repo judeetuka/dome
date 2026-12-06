@@ -25,7 +25,10 @@ fn a_chamber_reads_a_host_directory_through_the_aperture() {
     let recipe = dir.join("dome.toml");
     std::fs::write(
         &recipe,
-        "[foundation]\nname = \"dome/aperture\"\ninit = \"sentinel\"\nstatic_linking = true\n\n[shell]\ndefault = \"bash\"\n",
+        format!(
+            "[foundation]\nname = \"dome/aperture\"\ninit = \"sentinel\"\nstatic_linking = true\n\n[shell]\ndefault = \"bash\"\n\n[aperture]\nhost = \"{}\"\n\n",
+            shared.display()
+        ),
     )
     .expect("recipe");
 
@@ -47,6 +50,7 @@ fn a_chamber_reads_a_host_directory_through_the_aperture() {
 
     let mut request = LaunchRequest::new(&kernel, MemorySize::from_mib(512).expect("memory"));
     request = request.with_initramfs(output.join(FOUNDATION_INITRAMFS));
+    // The recipe declared the aperture; the foundation carries the record and the launcher reads it.
     request.aperture = Some(shared.clone());
     request.cmdline.push_str(" dome.aperture_probe=1");
     request.timeout = std::time::Duration::from_secs(45);

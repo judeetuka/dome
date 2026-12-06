@@ -604,6 +604,24 @@ Two ways to show a host directory inside a chamber, and the choice is not a matt
 - **9p over virtio** is spoken by the kernel already (@@CONFIG_9P_FS@@); a server is a file
   server we implement in the engine, in the same place as the network and block devices.
 
+### Declaring an aperture
+
+An aperture is declared, never assumed:
+
+```toml
+[aperture]
+host = "/home/dev/project"   # must be absolute
+mount = "/project"           # optional; /work otherwise
+```
+
+A relative host is refused, because it would mean a different directory depending on where the build
+ran - exactly the quiet difference an aperture must not have.
+
+The build writes two halves of one fact: the image carries the mount point at
+@@/etc/dome/aperture@@, and the foundation directory carries a record of which host directory belongs
+there. A directory can travel between machines; a host path inside an image cannot. The launcher
+reads that record, the same way it finds a disk beside the initramfs.
+
 This project takes **9p**, for the reason it takes everything else: the surface is ours, it is
 small enough to enumerate, and there is no daemon to trust. If the aperture ever needs to be as
 fast as virtio-fs, that is a measurement to make then, not a default to adopt now.

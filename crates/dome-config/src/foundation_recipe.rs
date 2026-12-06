@@ -558,6 +558,8 @@ pub struct Recipe {
     pub artifacts: Vec<String>,
     /// The interactive shell, if the image has one.
     pub shell: Option<Shell>,
+    /// The host directory shown inside the chamber, if the recipe asks for one.
+    pub aperture: Option<Aperture>,
     /// Who the chamber runs as.
     pub user: UserSpec,
     /// Where the project lives inside the chamber.
@@ -591,6 +593,7 @@ impl Recipe {
             build: Packages::default(),
             artifacts: Vec::new(),
             shell: None,
+            aperture: None,
             user: UserSpec::Host,
             workspace: None,
         }
@@ -606,6 +609,7 @@ impl Recipe {
             #[serde(default)]
             build: BuildTable,
             shell: Option<ShellTable>,
+            aperture: Option<ApertureTable>,
             user: Option<UserTable>,
             workspace: Option<WorkspaceTable>,
         }
@@ -661,6 +665,14 @@ impl Recipe {
             tools: std::collections::BTreeMap<String, toml::Value>,
             #[serde(default)]
             artifacts: Vec<String>,
+        }
+
+        #[derive(serde::Deserialize)]
+        struct ApertureTable {
+            /// The directory on the host.
+            host: String,
+            /// Where it appears inside the chamber.
+            mount: Option<String>,
         }
 
         #[derive(serde::Deserialize)]
@@ -758,6 +770,17 @@ impl Recipe {
                 build
             },
             artifacts: file.build.artifacts,
+            aperture: match file.aperture {
+                None => None,
+                Some(aperture) => Some(
+                    Aperture::checked(&aperture.host, aperture.mount.as_deref()).map_err(
+                        |error| ConfigError::InvalidValue {
+                            field: "aperture",
+                            reason: error,
+                        },
+                    )?,
+                ),
+            },
             user: match file.user {
                 None => UserSpec::Host,
                 Some(user) => match user.mode.as_str() {
@@ -1098,6 +1121,47 @@ impl Base {
             "arch" => Some(Self::Arch),
             _ => None,
         }
+    }
+}
+
+/// A host directory shown inside a chamber.
+///
+/// An aperture is the one place a chamber can see the host's files, so it is declared rather than
+/// assumed: a recipe that names none has none, and the mount point is fixed so the image cannot be
+/// talked into putting it somewhere surprising.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Aperture {
+    /// The directory on the host.
+    pub host: String,
+    /// Where it appears inside the chamber.
+    pub mount: String,
+}
+
+impl Aperture {
+    /// Where an aperture appears when a recipe does not say.
+    pub const DEFAULT_MOUNT: &'static str = "/work";
+
+    /// Check what a recipe wrote. A relative host path is refused because it would mean a different
+    /// directory depending on where a build ran, and a mount point outside the root is meaningless.
+    pub fn checked(host: &str, mount: Option<&str>) -> Result<Self, String> {
+        if host.trim().is_empty() {
+            return Err("an aperture needs a host directory".to_owned());
+        }
+
+        if !host.starts_with('/') {
+            return Err(format!(
+                "the aperture host {host:?} is not absolute, so it would mean a different directory depending on where the build ran"
+            ));
+        }
+
+        if mount.is_some_and(|mount| !mount.starts_with('/')) {
+            return Err("the aperture mount point is not absolute".to_owned());
+        }
+
+        Ok(Self {
+            host: host.to_owned(),
+            mount: mount.unwrap_or(Self::DEFAULT_MOUNT).to_owned(),
+        })
     }
 }
 
