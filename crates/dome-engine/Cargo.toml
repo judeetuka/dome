@@ -6,6 +6,13 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# Disk encryption. All of these are already in the workspace's dependency graph, so a sealed
+# disk costs no new code to trust.
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+sha2 = "0.10"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+rand = "0.8"
 thiserror = { workspace = true }
 dome-core = { path = "../dome-core" }
 

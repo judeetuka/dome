@@ -1,0 +1,28 @@
+# a disk that is not readable without its key
+
+# what is built and tested (8 tests, all passing offline):
+#   a data key is wrapped for a recipient's public key and stored in a header
+#   the media holds no plaintext: the test scans the raw bytes for the sentence it wrote and the
+#     sentence is not there
+#   the wrong key does not open it, and says so ('this key does not open this disk')
+#   one flipped byte in the wrapped key is refused before anything is decrypted
+#   a key file round-trips, and a file that is not a key file is refused
+
+# the shape: a 4 KiB header, then the disk in 4 KiB units, each sealed with ChaCha20-Poly1305
+# using its unit index as the nonce and as the associated data, so a sector cannot be moved to
+# another place and still open.
+
+# the key wrap: an ephemeral X25519 exchange with the recipient's public key, HKDF-SHA256 over the
+# shared secret and a per-image salt, then the data key sealed under that. The work to break it is
+# an elliptic-curve problem, not a symmetric one - which is exactly the part a quantum computer
+# changes, and why the header carries a suite number.
+
+# suite 1 = X25519 + ChaCha20-Poly1305. Suite 2 will be the hybrid X25519 + ML-KEM (FIPS 203)
+# wrap; it needs the ml-kem crate, which is NOT in this workspace's lock file, so it is one small
+# download away rather than a redesign. The version and suite bytes exist so an image written now
+# still opens then.
+
+# a design fault found by testing: an unwritten unit has no ciphertext, so a partial write could
+# not read its unit back to re-encrypt it. A sealed image is therefore formatted once - every unit
+# encrypted, zeros included - which also makes 'never written' and 'written as zeros' the same
+# observable state, as they should be.

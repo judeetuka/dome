@@ -23,6 +23,8 @@ pub enum EngineError {
 pub mod boot;
 pub mod cpuid;
 pub mod devices;
+pub mod disk_crypto;
+pub mod key;
 pub mod launch;
 pub mod loader;
 pub mod memory;
