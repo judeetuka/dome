@@ -17,8 +17,10 @@ const EMBEDDED_WORKLOAD: &str = "/workload";
 fn main() {
     mount_devtmpfs();
 
-    // Storage first: it needs root to mount, and it is a fact about the machine rather than the user.
+    // Storage and the aperture first: they need root to mount, and they are facts about the machine
+    // rather than about the user.
     mount_storage();
+    mount_aperture(uid_of_image(), gid_of_image());
 
     // Who this chamber is, before anything runs as anybody.
     assume_identity();
@@ -493,10 +495,71 @@ fn install_packages(packages: &[String]) {
 /// The root filesystem is an initramfs: everything in it is RAM and disappears with the chamber.
 /// This is the part that does not, so it is mounted before the workload runs and owned by the user
 /// that will write to it.
-fn mount_storage() {
-    // The disk belongs to the chamber's user once it is mounted; before the identity is assumed,
-    // that identity is read from the same place the init will read it.
-    let (uid, gid) = std::fs::read_to_string("/etc/dome/user")
+/// One mount(2) call, kept in one place so the unsafe block sits inside a function.
+fn try_mount(
+    source: &std::ffi::CString,
+    target: &std::ffi::CString,
+    kind: &std::ffi::CString,
+    options: Option<&std::ffi::CString>,
+) -> i32 {
+    #[allow(unsafe_code)]
+    // SAFETY: every pointer is a valid NUL-terminated string that outlives the call, and the
+    // options pointer is either null or a valid C string.
+    unsafe {
+        libc::mount(
+            source.as_ptr(),
+            target.as_ptr(),
+            kind.as_ptr(),
+            0,
+            options
+                .map(|value| value.as_ptr().cast())
+                .unwrap_or(std::ptr::null()),
+        )
+    }
+}
+
+/// Mount sysfs, which is where the kernel describes its devices.
+fn mount_sysfs() -> bool {
+    if std::path::Path::new("/sys/bus").exists() {
+        return true;
+    }
+
+    let _ = std::fs::create_dir_all("/sys");
+
+    let source = std::ffi::CString::new("sysfs").expect("static");
+    let target = std::ffi::CString::new("/sys").expect("static");
+    let kind = std::ffi::CString::new("sysfs").expect("static");
+
+    #[allow(unsafe_code)]
+    // SAFETY: every pointer is a valid NUL-terminated string that outlives the call.
+    let mounted = unsafe {
+        libc::mount(
+            source.as_ptr(),
+            target.as_ptr(),
+            kind.as_ptr(),
+            0,
+            std::ptr::null(),
+        )
+    };
+
+    if mounted != 0 {
+        return false;
+    }
+
+    std::path::Path::new("/sys/bus").exists()
+}
+
+/// The uid the image records, so a mount can be given away before the user is assumed.
+fn uid_of_image() -> u32 {
+    ids().0
+}
+
+fn gid_of_image() -> u32 {
+    ids().1
+}
+
+fn ids() -> (u32, u32) {
+    std::fs::read_to_string("/etc/dome/user")
         .ok()
         .and_then(|text| {
             let mut parts = text.trim().split(':');
@@ -505,7 +568,13 @@ fn mount_storage() {
             let gid = parts.next()?.parse::<u32>().ok()?;
             Some((uid, gid))
         })
-        .unwrap_or((0, 0));
+        .unwrap_or((0, 0))
+}
+
+fn mount_storage() {
+    // The disk belongs to the chamber's user once it is mounted, and that identity is the one the
+    // image records.
+    let (uid, gid) = ids();
 
     // A kernel without the block device, or a chamber started with no disk, both look like this:
     // no /dev/vda. That is not an error, it is a chamber without storage.
@@ -563,6 +632,86 @@ fn mount_storage() {
             Err(error) => say(&format!("storage: cannot write {marker}: {error}")),
         }
     }
+}
+
+/// Mount the file aperture at /work, if the chamber was given one.
+///
+/// The mount is the only place a chamber can see the host's files, so it is a mount of one directory
+/// and nothing above it: the 9P server refuses anything that would leave it, which is what makes the
+/// keyhole a keyhole.
+fn mount_aperture(uid: u32, gid: u32) {
+    // The device model is how a 9p mount finds its transport, so sysfs has to be there before the
+    // mount is attempted. Without it a chamber with an aperture looks exactly like one without.
+    if !mount_sysfs() {
+        return;
+    }
+
+    let _ = std::fs::create_dir_all("/work");
+
+    let source = std::ffi::CString::new("domeaperture").expect("static");
+    let target = std::ffi::CString::new("/work").expect("static");
+    let kind = std::ffi::CString::new("9p").expect("static");
+    let options = std::ffi::CString::new("trans=virtio,version=9p2000").expect("static");
+
+    // The device may still be probing when the init runs, and a mount that arrives too early says
+    // "no channels available" - which reads like a broken aperture rather than a race. So it waits.
+    let mut mounted = -1;
+
+    for attempt in 0..50 {
+        mounted = try_mount(&source, &target, &kind, Some(&options));
+
+        if mounted == 0 {
+            break;
+        }
+
+        if attempt == 0 {
+            say("aperture: waiting for the device to probe");
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+
+    if mounted != 0 {
+        // A chamber with no aperture looks like this too, so the reason is reported rather than
+        // swallowed: a mount that fails for a reason nobody can see costs a debugging session.
+        let error = std::io::Error::last_os_error();
+
+        // What the kernel thinks it has, because "no channels available" says nothing about why.
+        for path in [
+            "/sys/bus/virtio/devices",
+            "/sys/bus/virtio/drivers/9pnet_virtio",
+        ] {
+            if let Ok(entries) = std::fs::read_dir(path) {
+                let names: Vec<String> = entries
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .collect();
+                say(&format!("aperture: {path} -> {}", names.join(",")));
+            } else {
+                say(&format!("aperture: {path} is not there"));
+            }
+        }
+
+        if std::path::Path::new("/sys/bus/virtio/devices")
+            .read_dir()
+            .map(|mut entries| entries.next().is_some())
+            .unwrap_or(false)
+        {
+            say(&format!("aperture: cannot mount /work: {error}"));
+        }
+
+        return;
+    }
+
+    if let Ok(path) = std::ffi::CString::new("/work") {
+        #[allow(unsafe_code)]
+        // SAFETY: a valid NUL-terminated path and ids read from the image.
+        unsafe {
+            libc::chown(path.as_ptr(), uid, gid);
+        }
+    }
+
+    say("aperture: the host directory is mounted at /work");
 }
 
 /// Where this chamber keeps its files: the user's home, which is the identity it runs as.

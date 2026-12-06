@@ -10,6 +10,7 @@
 
 pub mod cmos;
 pub mod uart16550;
+pub mod virtio_9p;
 pub mod virtio_blk;
 pub mod virtio_mmio;
 pub mod virtio_net;
@@ -326,6 +327,26 @@ impl ChamberIo {
             .add(Box::new(crate::devices::virtio_mmio::VirtioMmio::new(
                 base,
                 VirtioBlk::new(backend),
+            )));
+
+        Ok(())
+    }
+
+    /// Attach the file aperture: one host directory, served over 9P.
+    pub fn attach_aperture(&mut self, directory: &std::path::Path) -> Result<(), String> {
+        use crate::devices::virtio_9p::Virtio9p;
+
+        if !directory.is_dir() {
+            return Err(format!("{} is not a directory", directory.display()));
+        }
+
+        let index = self.virtio_windows().len() as u64;
+        let base = VIRTIO_MMIO_BASE + index * VIRTIO_MMIO_SIZE;
+
+        self.devices
+            .add(Box::new(crate::devices::virtio_mmio::VirtioMmio::new(
+                base,
+                Virtio9p::new(directory),
             )));
 
         Ok(())

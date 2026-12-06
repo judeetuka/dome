@@ -1,0 +1,24 @@
+# the file aperture, in progress
+
+# done and proven offline (3 tests over guest-memory messages):
+#   the 9P server: Tversion, Tattach, Twalk, Topen, Tread, Twrite, Tclunk, Tstat, Tremove
+#   the boundary: a walk naming '..' is refused, and resolution happens inside the root only
+#   a file can be walked, opened and read through the protocol, byte for byte
+
+# done and proven in a chamber:
+#   virtio-9p probes: the device binds to 9pnet_virtio (visible in /sys/bus/virtio/drivers)
+#   the mount tag is read correctly: tag_len 12, then 'domeaperture'
+
+# not yet: the guest never kicks the queue, so the server answers nothing and mount(2) returns
+# EINVAL. The next instrument is the transport: log every queue-notify the transport receives, for
+# every device, and compare the 9p window with the block window (which works).
+
+# four faults found on the way, each invisible in its own way:
+#   1. probe failed with -EINVAL because VIRTIO_9P_MOUNT_TAG (feature bit 0) was not offered
+#   2. the config space had the tag at offset 4; the kernel's struct is __virtio16 tag_len then the
+#      tag, so the tag begins at offset 2 - the driver registered a tag starting with NULs and the
+#      mount said 'no channels available', which is the least obvious way to describe two bytes
+#   3. /sys was not mounted in the init, so the aperture path returned before trying
+#   4. an unsafe attribute on a statement inside a loop does not compile, and a pipeline that only
+#      greps errors hid it: the old binary ran while the source said something else. Touching the
+#      source and checking the exit status is now part of the loop.

@@ -26,6 +26,7 @@ pub mod devices;
 pub mod launch;
 pub mod loader;
 pub mod memory;
+pub mod ninep;
 pub mod sandbox;
 pub mod vcpu;
 

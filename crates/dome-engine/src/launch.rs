@@ -38,6 +38,8 @@ pub struct LaunchRequest {
     pub initramfs: Option<PathBuf>,
     /// Optional disk image: the storage a chamber writes to, and the only thing that survives it.
     pub disk: Option<PathBuf>,
+    /// Optional directory shown inside the chamber: the file aperture.
+    pub aperture: Option<PathBuf>,
     /// Kernel command line.
     pub cmdline: String,
     /// Apply the process cage before running the guest.
@@ -68,6 +70,7 @@ impl LaunchRequest {
             memory,
             initramfs: None,
             disk: None,
+            aperture: None,
             cmdline: "console=ttyS0 earlyprintk=ttyS0 panic=1".to_owned(),
             cage: false,
             timeout: Duration::from_secs(60),
@@ -149,6 +152,11 @@ pub const VIRTIO_GSI: u32 = 5;
 fn attach_disk(request: &LaunchRequest, io: &mut ChamberIo) -> Result<(), EngineError> {
     if let Some(image) = &request.disk {
         io.attach_disk(image)
+            .map_err(|error| EngineError::Setup(error.to_string()))?;
+    }
+
+    if let Some(directory) = &request.aperture {
+        io.attach_aperture(directory)
             .map_err(|error| EngineError::Setup(error.to_string()))?;
     }
 
