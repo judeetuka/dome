@@ -658,11 +658,26 @@ fn mount_aperture(uid: u32, gid: u32) {
     let kind = std::ffi::CString::new("9p").expect("static");
     let options = std::ffi::CString::new("trans=virtio,version=9p2000.L").expect("static");
 
+    // A chamber with no aperture must not wait for one: the driver's directory says whether a 9p
+    // device exists at all, and only a device that is still probing is worth waiting for.
+    let has_device = std::fs::read_dir("/sys/bus/virtio/drivers/9pnet_virtio")
+        .map(|entries| {
+            entries
+                .flatten()
+                .any(|entry| entry.file_name().to_string_lossy().starts_with("virtio"))
+        })
+        .unwrap_or(false);
+
+    if !has_device {
+        return;
+    }
+
     // The device may still be probing when the init runs, and a mount that arrives too early says
-    // "no channels available" - which reads like a broken aperture rather than a race. So it waits.
+    // "no channels available" - which reads like a broken aperture rather than a race. So it waits,
+    // briefly: a device that is bound is already there.
     let mut mounted = -1;
 
-    for attempt in 0..50 {
+    for attempt in 0..10 {
         mounted = try_mount(&source, &target, &kind, Some(&options));
 
         if mounted == 0 {
