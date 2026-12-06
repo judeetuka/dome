@@ -1,0 +1,17 @@
+# the aperture: where it stands, precisely
+
+# working (measured in a chamber):
+#   9p-debug notify queue=0 num=256 ready=true
+#   9p-debug served=1 answered=true      ... 4 requests answered
+#
+# so the device, the transport, the queue, the doorbell and the server's message loop all work.
+
+# what still fails: mount(2) returns EINVAL after four messages, because the kernel client speaks
+# 9P2000.L by default and refuses to fall back to 9P2000 - our server answers Tversion with
+# '9P2000', the negotiation mismatches, and v9fs gives up without saying so on the console.
+
+# the earlier 'version=9p2000' attempt never kicked the queue at all, which now reads differently:
+# v9fs rejected that option combination during mount parsing, before it ever opened the connection.
+
+# next: implement 9P2000.L - Tlopen, Tlcreate, Tgetattr, Tsetattr, Treaddir, Tfsync, Tlock,
+# Tmkdir, Tunlinkat - and keep the same boundary function, because the boundary is the point.

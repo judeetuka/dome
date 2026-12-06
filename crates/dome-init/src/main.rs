@@ -651,7 +651,7 @@ fn mount_aperture(uid: u32, gid: u32) {
     let source = std::ffi::CString::new("domeaperture").expect("static");
     let target = std::ffi::CString::new("/work").expect("static");
     let kind = std::ffi::CString::new("9p").expect("static");
-    let options = std::ffi::CString::new("trans=virtio,version=9p2000").expect("static");
+    let options = std::ffi::CString::new("trans=virtio").expect("static");
 
     // The device may still be probing when the init runs, and a mount that arrives too early says
     // "no channels available" - which reads like a broken aperture rather than a race. So it waits.
