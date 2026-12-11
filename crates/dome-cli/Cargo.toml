@@ -12,6 +12,8 @@ path = "src/main.rs"
 [dependencies]
 # Reading and writing mise's own configuration format.
 toml = { workspace = true }
+# Measuring what a chamber is: a hash over the kernel and the image it boots.
+sha2 = "0.10"
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
 dome-config = { path = "../dome-config" }

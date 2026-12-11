@@ -42,6 +42,9 @@ pub struct LaunchRequest {
     pub share: Option<PathBuf>,
     /// Optional key for a sealed disk. Without it, a sealed image is not opened at all.
     pub disk_key: Option<PathBuf>,
+    /// This chamber's measurement: what a sealed disk is bound to. Only the caller knows what it is
+    /// launching, so only the caller can say.
+    pub disk_measurement: Option<[u8; 32]>,
     /// Kernel command line.
     pub cmdline: String,
     /// Apply the process cage before running the guest.
@@ -74,6 +77,7 @@ impl LaunchRequest {
             disk: None,
             share: None,
             disk_key: None,
+            disk_measurement: None,
             cmdline: "console=ttyS0 earlyprintk=ttyS0 panic=1".to_owned(),
             cage: false,
             timeout: Duration::from_secs(60),
@@ -163,7 +167,7 @@ fn attach_disk(request: &LaunchRequest, io: &mut ChamberIo) -> Result<(), Engine
             )));
         }
 
-        io.attach_disk_maybe_sealed(image, request.disk_key.as_deref())
+        io.attach_disk_maybe_sealed(image, request.disk_key.as_deref(), request.disk_measurement)
             .map_err(|error| EngineError::Setup(error.to_string()))?;
     }
 

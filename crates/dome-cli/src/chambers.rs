@@ -260,6 +260,12 @@ fn boot_inner(options: &RunOptions) -> Result<String, String> {
             if let Ok(path) = std::fs::read_to_string(&key) {
                 request.disk_key = Some(std::path::PathBuf::from(path.trim()));
             }
+
+            // The chamber's own measurement, computed from the files about to be booted: a disk
+            // bound to another build refuses to open rather than opening as somebody else.
+            if let Ok(measurement) = crate::measurement::of_files(&kernel, initramfs) {
+                request.disk_measurement = Some(measurement);
+            }
         } else if disk.is_file() {
             request.disk = Some(disk);
         }

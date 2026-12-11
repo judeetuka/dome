@@ -53,6 +53,16 @@ pub struct Header {
     pub wrapped: Vec<u8>,
     /// The post-quantum half of the exchange, encapsulated.
     pub kem: Vec<u8>,
+    /// The chamber this disk belongs to, if it belongs to one.
+    ///
+    /// Not a secret: a measurement is a fingerprint of a kernel and an initramfs, and naming it in
+    /// the clear is what lets a chamber say "this is not mine" before trying to open anything.
+    pub measurement: Option<[u8; 32]>,
+    /// Salt and nonce for the outer layer that the measurement keys.
+    pub binding_salt: [u8; 16],
+    pub binding_nonce: [u8; 12],
+    /// The wrapped key, encrypted again under the measurement.
+    pub bound: Vec<u8>,
 }
 
 impl Header {
@@ -69,6 +79,16 @@ impl Header {
         out.extend_from_slice(&self.wrapped);
         out.extend_from_slice(&(self.kem.len() as u16).to_le_bytes());
         out.extend_from_slice(&self.kem);
+        out.push(u8::from(self.measurement.is_some()));
+        out.extend_from_slice(&self.binding_salt);
+        out.extend_from_slice(&self.binding_nonce);
+        out.push(self.bound.len() as u8);
+        out.extend_from_slice(&self.bound);
+
+        if let Some(measurement) = self.measurement {
+            out.extend_from_slice(&measurement);
+        }
+
         out
     }
 
@@ -112,6 +132,36 @@ impl Header {
             .ok_or("the header is shorter than its post-quantum half")?
             .to_vec();
 
+        // The binding section is flag, salt, nonce, length, blob - and the length is a byte of its
+        // own, which is easy to fold into the wrong slice. Getting it wrong put the measurement one
+        // byte off and every disk claimed to belong to another chamber.
+        let after = at + 2 + kem_length;
+        let section = bytes
+            .get(after..after + 30)
+            .ok_or("the header has no binding section")?;
+
+        let has_measurement = section[0] == 1;
+        let binding_salt: [u8; 16] = section[1..17].try_into().expect("16 bytes");
+        let binding_nonce: [u8; 12] = section[17..29].try_into().expect("12 bytes");
+        let bound_length = section[29] as usize;
+
+        let bound_bytes = bytes
+            .get(after + 30..after + 30 + bound_length)
+            .ok_or("the header is shorter than its binding")?
+            .to_vec();
+
+        let measurement = if has_measurement {
+            let at = after + 30 + bound_length;
+            let raw = bytes
+                .get(at..at + 32)
+                .ok_or("the header names a chamber but not which")?;
+            let mut value = [0u8; 32];
+            value.copy_from_slice(raw);
+            Some(value)
+        } else {
+            None
+        };
+
         Ok(Self {
             suite: bytes[9],
             ephemeral,
@@ -119,12 +169,24 @@ impl Header {
             nonce,
             wrapped,
             kem,
+            measurement,
+            binding_salt,
+            binding_nonce,
+            bound: bound_bytes,
         })
     }
 }
 
-/// Wrap a fresh data key for a recipient.
-pub fn seal(data_key: &[u8; 32], recipient: &Public) -> Result<Header, String> {
+/// Wrap a fresh data key for a recipient, optionally binding it to one chamber.
+///
+/// The binding is an outer layer: the wrapped key is encrypted again under a key derived from the
+/// chamber's measurement. Opening therefore needs the recipient's key *and* the same chamber - a
+/// copied image beside a copied key file is still useless on another build.
+pub fn seal_for(
+    data_key: &[u8; 32],
+    recipient: &Public,
+    measurement: Option<[u8; 32]>,
+) -> Result<Header, String> {
     let ephemeral = StaticSecret::random_from_rng(rand::thread_rng());
     let ephemeral_public = PublicKey::from(&ephemeral);
 
@@ -160,6 +222,30 @@ pub fn seal(data_key: &[u8; 32], recipient: &Public) -> Result<Header, String> {
         )
         .map_err(|_| "cannot wrap the key".to_owned())?;
 
+    let mut binding_salt = [0u8; 16];
+    rand::Rng::fill(&mut rand::thread_rng(), &mut binding_salt);
+
+    let mut binding_nonce = [0u8; 12];
+    rand::Rng::fill(&mut rand::thread_rng(), &mut binding_nonce);
+
+    let bound = match measurement {
+        None => Vec::new(),
+        Some(measurement) => {
+            let key = binding_key(&measurement, &binding_salt)?;
+            let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
+
+            cipher
+                .encrypt(
+                    Nonce::from_slice(&binding_nonce),
+                    Payload {
+                        msg: &wrapped,
+                        aad: &measurement,
+                    },
+                )
+                .map_err(|_| "cannot bind the key to the chamber".to_owned())?
+        }
+    };
+
     Ok(Header {
         suite: SUITE_HYBRID,
         ephemeral: ephemeral_public.to_bytes(),
@@ -167,11 +253,70 @@ pub fn seal(data_key: &[u8; 32], recipient: &Public) -> Result<Header, String> {
         nonce,
         wrapped,
         kem,
+        measurement,
+        binding_salt,
+        binding_nonce,
+        bound,
     })
 }
 
-/// Recover the data key with the recipient's pair.
+/// The key that a measurement stands for.
+fn binding_key(measurement: &[u8; 32], salt: &[u8; 16]) -> Result<[u8; 32], String> {
+    let hkdf = Hkdf::<Sha256>::new(Some(salt), measurement);
+    let mut key = [0u8; 32];
+    hkdf.expand(b"dome chamber binding v1", &mut key)
+        .map_err(|_| "cannot derive the chamber binding".to_owned())?;
+    Ok(key)
+}
+
+/// Wrap a fresh data key for a recipient, unbound.
+pub fn seal(data_key: &[u8; 32], recipient: &Public) -> Result<Header, String> {
+    seal_for(data_key, recipient, None)
+}
+
+/// Recover the data key with the recipient's pair, in the chamber the disk belongs to.
 pub fn unseal(header: &Header, recipient: &Pair) -> Result<[u8; 32], String> {
+    unseal_in(header, recipient, None)
+}
+
+/// Recover the data key, naming the chamber this is running in.
+pub fn unseal_in(
+    header: &Header,
+    recipient: &Pair,
+    measurement: Option<[u8; 32]>,
+) -> Result<[u8; 32], String> {
+    // The binding is checked before the wrapping key is even derived: a chamber that is not the one
+    // this disk belongs to should be told so, not told that its key is wrong.
+    let wrapped = match header.measurement {
+        None => header.wrapped.clone(),
+        Some(expected) => {
+            let Some(here) = measurement else {
+                return Err("this disk belongs to a chamber, and this is not one".to_owned());
+            };
+
+            if here != expected {
+                return Err("this disk belongs to another chamber".to_owned());
+            }
+
+            let key = binding_key(&expected, &header.binding_salt)?;
+            let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
+
+            cipher
+                .decrypt(
+                    Nonce::from_slice(&header.binding_nonce),
+                    Payload {
+                        msg: &header.bound,
+                        aad: &expected,
+                    },
+                )
+                .map_err(|_| "this disk does not belong to this chamber".to_owned())?
+        }
+    };
+
+    unseal_wrapped(header, recipient, &wrapped)
+}
+
+fn unseal_wrapped(header: &Header, recipient: &Pair, wrapped: &[u8]) -> Result<[u8; 32], String> {
     if header.suite != SUITE_HYBRID {
         return Err(format!("wrapping suite {} is not known", header.suite));
     }
@@ -199,7 +344,7 @@ pub fn unseal(header: &Header, recipient: &Pair) -> Result<[u8; 32], String> {
         .decrypt(
             Nonce::from_slice(&header.nonce),
             Payload {
-                msg: &header.wrapped,
+                msg: wrapped,
                 aad: &[header.suite],
             },
         )
@@ -256,8 +401,9 @@ pub fn format<B: BlockBackend>(
     media: &mut B,
     data_key: &[u8; 32],
     recipient: &Public,
+    measurement: Option<[u8; 32]>,
 ) -> Result<Header, String> {
-    let header = seal(data_key, recipient)?;
+    let header = seal_for(data_key, recipient, measurement)?;
 
     if !media.write_at(0, &header.to_bytes()) {
         return Err("cannot write the header".to_owned());

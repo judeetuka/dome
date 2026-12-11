@@ -9,7 +9,7 @@ fn sealed_disk() -> (Sealed<MemoryBackend>, Pair) {
     let data_key = [7u8; 32];
 
     let mut inner = MemoryBackend::new(DATA_START + 8 * 4096);
-    format(&mut inner, &data_key, &pair.public()).expect("formatted");
+    format(&mut inner, &data_key, &pair.public(), None).expect("formatted");
 
     // The header as written, parsed back: what a reopened image has to work with.
     let mut raw = vec![0u8; 4096];
@@ -43,7 +43,7 @@ fn the_media_does_not_contain_what_was_written() {
     let data_key = [7u8; 32];
 
     let mut media = MemoryBackend::new(DATA_START + 4096);
-    format(&mut media, &data_key, &pair.public()).expect("formatted");
+    format(&mut media, &data_key, &pair.public(), None).expect("formatted");
 
     {
         let mut disk = Sealed::new(&mut media, data_key);
@@ -124,7 +124,7 @@ fn a_sealed_file_is_recognised_by_its_magic() {
 
     let pair = Pair::generate();
     let mut media = MemoryBackend::new(DATA_START + 4096);
-    format(&mut media, &[1u8; 32], &pair.public()).expect("formatted");
+    format(&mut media, &[1u8; 32], &pair.public(), None).expect("formatted");
 
     let path = dir.join("disk.sealed");
     std::fs::write(&path, media.contents()).expect("write");
@@ -136,4 +136,41 @@ fn a_sealed_file_is_recognised_by_its_magic() {
     assert!(!is_sealed(&plain));
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_disk_bound_to_a_chamber_opens_only_in_that_chamber() {
+    let owner = Pair::generate();
+    let here = [0x11u8; 32];
+    let elsewhere = [0x22u8; 32];
+
+    let mut media = MemoryBackend::new(DATA_START + 4096);
+    format(&mut media, &[5u8; 32], &owner.public(), Some(here)).expect("formatted");
+
+    let mut raw = vec![0u8; 4096];
+    assert!(media.read_at(0, &mut raw));
+    let parsed = Header::from_bytes(&raw).expect("parsed");
+
+    assert_eq!(
+        parsed.measurement,
+        Some(here),
+        "the header names its chamber"
+    );
+
+    // The right key in the right chamber opens it.
+    assert_eq!(
+        dome_engine::disk_crypto::unseal_in(&parsed, &owner, Some(here)).expect("opened"),
+        [5u8; 32]
+    );
+
+    // The right key in another chamber does not.
+    let error = dome_engine::disk_crypto::unseal_in(&parsed, &owner, Some(elsewhere))
+        .expect_err("another chamber must not open it");
+    assert!(error.contains("another chamber"), "{error}");
+
+    // And neither does a chamber with no measurement at all.
+    assert!(
+        dome_engine::disk_crypto::unseal_in(&parsed, &owner, None).is_err(),
+        "a chamber that cannot say what it is must not open a bound disk"
+    );
 }

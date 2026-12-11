@@ -9,7 +9,11 @@ use dome_engine::linux::LinuxEngine;
 
 #[test]
 fn a_chamber_writes_to_a_sealed_disk_and_the_host_cannot_read_it() {
-    let dir = std::env::temp_dir().join(format!("dome-sealed-{}", std::process::id()));
+    // A directory per test: tests share a process, and a shared directory means one test's cleanup
+    // deletes another's images while it is using them.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("dome-sealed-{}-{unique}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
 
@@ -59,6 +63,10 @@ fn a_chamber_writes_to_a_sealed_disk_and_the_host_cannot_read_it() {
     request = request.with_initramfs(output.join(FOUNDATION_INITRAMFS));
     request.disk = Some(media.clone());
     request.disk_key = Some(dir.join("disk.key"));
+    request.disk_measurement = Some(
+        dome_cli::measurement::of_files(&kernel, &output.join(FOUNDATION_INITRAMFS))
+            .expect("measured"),
+    );
     request.cmdline.push_str(" dome.storage_probe=1");
     request.timeout = std::time::Duration::from_secs(60);
 
@@ -83,6 +91,61 @@ fn a_chamber_writes_to_a_sealed_disk_and_the_host_cannot_read_it() {
     assert!(
         bytes.len() > 32 * 1024 * 1024 / 2,
         "the image is missing its body"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_disk_bound_to_a_chamber_refuses_another_one() {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("dome-bound-{}-{unique}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("scratch");
+
+    let pair = Pair::generate();
+    std::fs::write(dir.join("disk.key"), pair.to_text()).expect("key file");
+
+    let recipe = dir.join("dome.toml");
+    std::fs::write(
+        &recipe,
+        "[foundation]\nname = \"dome/bound\"\ninit = \"sentinel\"\nstatic_linking = true\nstorage_mib = 16\nsealed_to = \"disk.key\"\nkey = \"disk.key\"\n",
+    )
+    .expect("recipe");
+
+    let output = dir.join("foundation");
+    let kernel = dome_cli::kernel::resolve(&dome_cli::kernel::kernel_root(), "dome-minimal")
+        .expect("a kernel profile is installed");
+
+    build(&BuildOptions {
+        recipe,
+        kernel: Some(kernel.clone()),
+        kernel_root: dir.join("kernels"),
+        output: output.clone(),
+        init: dome_cli::foundation_build::default_init(),
+        workload: None,
+        fetcher: dome_cli::foundation_build::default_fetcher(),
+        shell_root: dome_cli::shell::shell_root(),
+    })
+    .expect("build");
+
+    let mut request = LaunchRequest::new(&kernel, MemorySize::from_mib(256).expect("memory"));
+    request = request.with_initramfs(output.join(FOUNDATION_INITRAMFS));
+    request.disk = Some(output.join("disk.sealed"));
+    request.disk_key = Some(dir.join("disk.key"));
+
+    // Some other chamber: right image, right key, wrong measurement.
+    request.disk_measurement = Some([0x42u8; 32]);
+
+    let engine = LinuxEngine::open().expect("the engine");
+    let error = engine
+        .launch(&request)
+        .expect_err("another chamber must refuse this disk");
+
+    assert!(
+        format!("{error}").contains("another chamber"),
+        "the refusal should name the reason: {error}"
     );
 
     let _ = std::fs::remove_dir_all(&dir);

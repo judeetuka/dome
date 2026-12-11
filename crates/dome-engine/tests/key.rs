@@ -32,7 +32,7 @@ fn a_disk_is_opened_by_its_own_key_and_no_other() {
     let stranger = Pair::generate();
 
     let mut media = MemoryBackend::new(DATA_START + 8 * 4096);
-    let header = format(&mut media, &[42u8; 32], &owner.public()).expect("formatted");
+    let header = format(&mut media, &[42u8; 32], &owner.public(), None).expect("formatted");
 
     let mut raw = vec![0u8; header.to_bytes().len()];
     assert!(media.read_at(0, &mut raw));

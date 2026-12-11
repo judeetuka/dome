@@ -14,6 +14,26 @@ use std::process::Command;
 /// The name a disk image is given inside a foundation directory.
 pub const DISK_IMAGE: &str = "disk.img";
 
+/// A directory a plaintext image may exist in without being written to a disk.
+///
+/// Sealing copies a formatted image through the encrypted layer, so the plaintext has to exist for
+/// a moment. On a memory file system it exists only in RAM - a crash leaves nothing behind, and the
+/// host's disk never holds a readable copy at any point.
+pub fn scratch_dir() -> Option<std::path::PathBuf> {
+    let candidate = std::path::PathBuf::from("/dev/shm");
+
+    if candidate.is_dir()
+        && candidate
+            .metadata()
+            .map(|meta| !meta.permissions().readonly())
+            .unwrap_or(false)
+    {
+        Some(candidate)
+    } else {
+        None
+    }
+}
+
 /// Create a disk image of the given size.
 ///
 /// Returns the path, or a reason the image could not be made. A missing formatter is a missing
@@ -70,6 +90,7 @@ pub fn seal(
     plain: &Path,
     recipient: &Path,
     output: &Path,
+    measurement: Option<[u8; 32]>,
 ) -> Result<(std::path::PathBuf, String), String> {
     use dome_engine::devices::virtio_blk::{BlockBackend, FileBackend};
     use dome_engine::disk_crypto::{Sealed, format};
@@ -102,7 +123,7 @@ pub fn seal(
         .map_err(|error| format!("cannot open {}: {error}", sealed_path.display()))?;
 
     let data_key = dome_engine::disk_crypto::new_data_key();
-    let header = format(&mut media, &data_key, &public)?;
+    let header = format(&mut media, &data_key, &public, measurement)?;
 
     // The plaintext is copied through the sealed view, so the media only ever holds ciphertext.
     let mut source = FileBackend::open(plain)

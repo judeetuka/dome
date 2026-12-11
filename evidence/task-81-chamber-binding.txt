@@ -1,0 +1,27 @@
+# a disk that belongs to one chamber
+
+# measured:
+#   build:    chamber:   1d49a3f5ffd26a07 (the disk opens only here)
+#             scratch:   a memory file system (the plaintext is never on disk)
+#   chamber:  storage: wrote 40 bytes to /data/probe.txt
+#   media:    the sentence the chamber wrote is not in the file
+
+# the binding: the wrapped key is encrypted again under a key derived from the chamber's
+# measurement - a SHA-256 over the kernel and the initramfs it boots. Opening therefore needs the
+# recipient's key AND the same chamber. The measurement is stored in the header in the clear, so a
+# chamber that does not match is told so before anything is decrypted.
+
+# three tests hold it:
+#   the right key in the right chamber opens
+#   the right key in another chamber is refused ('this disk belongs to another chamber')
+#   a chamber that cannot say what it is, is refused too
+
+# the plaintext image is now formatted in /dev/shm and never touches a disk: 'we deleted it' and
+# 'it was never there' are different claims, and only the second is worth making.
+
+# two faults found on the way, both off-by-one in the header:
+#   - the binding length was read from the wrong slice, so the stored measurement was one byte off
+#     and every disk claimed to belong to another chamber
+#   - the measurement offset was after + 29 where it should be after + 30
+# and one test-harness fault that has now happened twice: two tests sharing a temp directory keyed
+# by process id, deleting each other's files while running in parallel.

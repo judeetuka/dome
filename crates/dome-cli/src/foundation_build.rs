@@ -430,7 +430,23 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
     // The disk, if the recipe asked for one. It is created after the image so a build that fails
     // earlier does not leave a formatter's output behind as if it were finished.
     if recipe.storage_mib > 0 {
-        let plain = crate::disk::create(&options.output, recipe.storage_mib)?;
+        // A disk that will be sealed is formatted in memory: the plaintext never reaches a disk,
+        // which is the difference between "we deleted it" and "it was never there".
+        let scratch = match recipe.sealed_to.as_deref() {
+            None => None,
+            Some(_) => crate::disk::scratch_dir(),
+        };
+
+        let plain = match &scratch {
+            Some(directory) => {
+                let image = crate::disk::create(directory, recipe.storage_mib)?;
+                report.push_str(
+                    "  scratch:   a memory file system (the plaintext is never on disk)\n",
+                );
+                image
+            }
+            None => crate::disk::create(&options.output, recipe.storage_mib)?,
+        };
 
         // Sealed, if the recipe named a recipient. Sealing removes the plaintext image: a build that
         // leaves both behind has produced the thing it was meant to prevent.
@@ -439,7 +455,22 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
             Some(recipient) => {
                 let recipient = resolve_named(recipient, &options.recipe)?;
                 let sealed = options.output.join("disk.sealed");
-                let summary = crate::disk::seal(&plain, &recipient, &sealed)?;
+
+                // The disk belongs to this chamber: bound to a measurement of the kernel and the
+                // image being written, so a copy of it elsewhere opens only in the same chamber.
+                let measurement = crate::measurement::of_files(
+                    &options.output.join(FOUNDATION_KERNEL),
+                    &options.output.join(FOUNDATION_INITRAMFS),
+                )?;
+
+                let summary = crate::disk::seal(&plain, &recipient, &sealed, Some(measurement))?;
+                report.push_str(&format!(
+                    "  chamber:   {} (the disk opens only here)\n",
+                    crate::measurement::short(&measurement)
+                ));
+
+                std::fs::write(options.output.join("measurement"), measurement)
+                    .map_err(|error| format!("cannot record the measurement: {error}"))?;
                 report.push_str(&format!(
                     "  sealed:    {} (suite {})\n",
                     summary.0.display(),

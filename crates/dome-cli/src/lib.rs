@@ -12,6 +12,7 @@ pub mod foundation_build;
 pub mod identity;
 pub mod kernel;
 pub mod kernel_build;
+pub mod measurement;
 pub mod mise_config;
 pub mod packaging;
 pub mod release;

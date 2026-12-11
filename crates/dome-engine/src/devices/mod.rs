@@ -340,9 +340,10 @@ impl ChamberIo {
         &mut self,
         image: &std::path::Path,
         key: Option<&std::path::Path>,
+        measurement: Option<[u8; 32]>,
     ) -> Result<(), String> {
         use crate::devices::virtio_blk::{BlockBackend, FileBackend, VirtioBlk};
-        use crate::disk_crypto::{Header, Sealed, unseal};
+        use crate::disk_crypto::{Header, Sealed, unseal_in};
         use crate::key::Pair;
 
         let backend: Box<dyn BlockBackend> = match key {
@@ -368,7 +369,7 @@ impl ChamberIo {
                 }
 
                 let header = Header::from_bytes(&raw)?;
-                let data_key = unseal(&header, &pair)?;
+                let data_key = unseal_in(&header, &pair, measurement)?;
 
                 Box::new(Sealed::new(file, data_key))
             }
