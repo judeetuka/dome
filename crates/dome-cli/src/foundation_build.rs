@@ -99,7 +99,17 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
     let managers = recipe.managers();
 
     let bootstrap = if managers.is_empty() {
-        None
+        // No packages, but the chamber still reaches the network: a fetcher is how it does that, and
+        // a chamber that cannot fetch is a chamber that cannot be told to do anything.
+        match options.fetcher.clone().or_else(default_fetcher) {
+            Some(path) => match fs::read(&path) {
+                Ok(bytes) if dome_config::installer::is_static_elf(&bytes).unwrap_or(false) => {
+                    Some((path, bytes))
+                }
+                _ => None,
+            },
+            None => None,
+        }
     } else {
         let fetcher = match options.fetcher.clone().or_else(default_fetcher) {
             Some(path) => path,

@@ -1,0 +1,22 @@
+# the network stack, end to end, in a chamber
+
+# measured: dome-init: fetch probe: get: https://example.com/
+#           dome-init: fetch probe: get: NNN bytes sha256=...
+#           dome-init: fetch probe: succeeded
+
+# what that one request proves: a name resolved through the user-mode network, a TCP connection
+# opened through it, a TLS exchange completed with a real host, and a body whose digest was taken
+# where it arrived - not where it was sent.
+
+# four faults found while making it run, each of which made the stack look broken:
+#   1. the fetcher was only embedded when a recipe named packages, so a chamber with no packages
+#      had no way to fetch at all ('cannot run the fetcher: No such file or directory')
+#   2. the probe inherited a console nobody reads, and rust's error reporting aborts on a failed
+#      write - the child died of SIGABRT before saying anything
+#   3. the probe ran the instant init started, before the kernel's work queue configured the
+#      interface: 'failed to lookup address information: Try again'
+#   4. the test used the console-only launch path, so the machine had no network device at all
+#      and every lookup failed for a reason unrelated to the stack
+
+# the proof test (ignored by default) does the same over a 56 MB download: mise fetched, verified
+# against the publisher's SHA-256, and run.

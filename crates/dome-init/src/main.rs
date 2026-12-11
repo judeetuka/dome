@@ -29,6 +29,10 @@ fn main() {
     // scripts, so the shell has to be part of the image for this to be possible at all.
     run_bootstrap();
 
+    // The probe runs after the rest of the boot: the network is not configured the instant init
+    // starts, and a probe that reports "try again" has tested the clock, not the stack.
+    run_fetch_probe();
+
     // The kernel starts init with no arguments, so an embedded program is found by convention.
     let workload = std::env::args().nth(1).or_else(|| {
         Path::new(EMBEDDED_WORKLOAD)
@@ -632,6 +636,79 @@ fn mount_storage() {
             Err(error) => say(&format!("storage: cannot write {marker}: {error}")),
         }
     }
+}
+
+/// Fetch one URL, when the kernel command line names one.
+///
+/// The smallest complete proof of the network stack: a name resolved, a connection made through the
+/// user-mode network, a TLS exchange, and bytes that came from somewhere real.
+fn run_fetch_probe() {
+    let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
+    let Some(word) = cmdline
+        .split_whitespace()
+        .find(|word| word.starts_with("dome.fetch_probe="))
+    else {
+        return;
+    };
+
+    let url = word
+        .strip_prefix("dome.fetch_probe=")
+        .unwrap_or_default()
+        .to_owned();
+
+    say(&format!("fetch probe: {url}"));
+
+    // The kernel configures the interface from its own work queue, so a fetch started the instant
+    // init runs resolves nothing and reports "try again". A few attempts turn that into a wait.
+    let mut succeeded = false;
+
+    for attempt in 0..25 {
+        let _ = std::fs::remove_file("/tmp/dome-fetch.trace");
+
+        let mut command = std::process::Command::new("/usr/bin/dome-fetch");
+        command.arg("--get").arg(&url);
+
+        // A child that inherits a console with nobody reading it aborts instead of writing: rust's
+        // error reporting treats a failed write as fatal. The kernel log always has a reader.
+        if let Ok(sink) = std::fs::OpenOptions::new().write(true).open("/dev/kmsg")
+            && let (Ok(out), Ok(err)) = (sink.try_clone(), sink.try_clone())
+        {
+            command.stdout(out);
+            command.stderr(err);
+        }
+
+        let status = command.status();
+
+        if let Ok(trace) = std::fs::read_to_string("/tmp/dome-fetch.trace") {
+            for line in trace.lines() {
+                say(&format!("fetch probe: {line}"));
+            }
+        }
+
+        match status {
+            Ok(result) if result.success() => {
+                succeeded = true;
+                break;
+            }
+            Ok(result) => {
+                if attempt == 0 {
+                    say(&format!("fetch probe: not ready yet ({result})"));
+                }
+            }
+            Err(error) => {
+                say(&format!("fetch probe: cannot run the fetcher: {error}"));
+                return;
+            }
+        }
+
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+
+    say(if succeeded {
+        "fetch probe: succeeded"
+    } else {
+        "fetch probe: gave up"
+    });
 }
 
 /// Mount the file share at /work, if the chamber was given one.

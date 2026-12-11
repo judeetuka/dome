@@ -37,6 +37,44 @@ fn main() {
         std::process::exit(2);
     };
 
+    // The whole network stack in one request: name resolution, a TCP connection through the
+    // user-mode network, a TLS exchange, and bytes that came from somewhere real.
+    if let Some(at) = std::env::args().position(|argument| argument == "--get") {
+        let url = std::env::args().nth(at + 1).unwrap_or_else(|| {
+            eprintln!("usage: dome-fetch --get <url>");
+            std::process::exit(2);
+        });
+
+        trace_to_file(&format!("get: {url}"));
+
+        match get_bytes(&url) {
+            Ok(body) => {
+                use sha2::Digest as _;
+                let mut hasher = sha2::Sha256::new();
+                hasher.update(&body);
+                let digest = hasher.finalize();
+                let short: String = digest
+                    .iter()
+                    .take(8)
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect();
+
+                // The body is kept, so a caller can look at it without another request.
+                let _ = std::fs::write("/tmp/fetched", &body);
+
+                trace_to_file(&format!("get: {} bytes sha256={short}", body.len()));
+                eprintln!("get: {} bytes sha256={short}", body.len());
+            }
+            Err(error) => {
+                trace_to_file(&format!("get failed: {error}"));
+                eprintln!("get failed: {error}");
+                std::process::exit(1);
+            }
+        }
+
+        return;
+    }
+
     let installing = std::env::args().any(|argument| argument == "--install");
 
     if installing {
