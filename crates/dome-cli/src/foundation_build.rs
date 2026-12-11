@@ -29,6 +29,12 @@ pub const FOUNDATION_INITRAMFS: &str = "initramfs.cpio.gz";
 pub const EMBEDDED_WORKLOAD: &str = "workload";
 
 /// What to build.
+/// A number no other build in this process has used.
+fn next_scratch() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 #[derive(Debug, Clone)]
 pub struct BuildOptions {
     /// The recipe, which may include others.
@@ -448,8 +454,15 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
         };
 
         let plain = match &scratch {
-            Some(directory) => {
-                let image = crate::disk::create(directory, recipe.storage_mib)?;
+            Some(base) => {
+                // A directory of this build's own: two builds in one process share a memory file
+                // system, and a shared image name is a race that deletes somebody else's disk.
+                let directory =
+                    base.join(format!("dome-{}-{}", std::process::id(), next_scratch()));
+                std::fs::create_dir_all(&directory)
+                    .map_err(|error| format!("cannot use {}: {error}", directory.display()))?;
+
+                let image = crate::disk::create(&directory, recipe.storage_mib)?;
                 report.push_str(
                     "  scratch:   a memory file system (the plaintext is never on disk)\n",
                 );

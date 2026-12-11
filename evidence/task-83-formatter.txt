@@ -1,0 +1,25 @@
+# a formatter of our own
+
+# the build writes a disk image with crates/dome-cli/src/ext2.rs and needs no host tool:
+#   ext2's layout, 4 KiB blocks, mounted by the kernel's ext4 driver
+#   superblock, group descriptors, block bitmap, inode bitmap, inode table, root, lost+found
+#   no journal, no checksums, no extents - the ext4 driver mounts anything older than itself
+
+# judged by e2fsck -fn, which is the point: a formatter that passes its own tests and not the
+# checker is a formatter with a bug and a story. The image is clean.
+
+# and in a chamber: the disk mounts, writes, and the host reads the bytes back.
+
+# the faults the checker found, in the order it found them - each one a real bug:
+#   1. i_size was zero, because the size and block count arguments were swapped
+#   2. free block and inode counts were left at zero: a disc that claims to be full
+#   3. the filetype flag was written to the compat word, where it means 'imagic inodes'
+#   4. the last directory entry stopped at its own name instead of reaching the block end
+#   5. root's link count was two; with lost+found below it, it is three
+#   6. the root directory and lost+found blocks were never marked allocated
+#   7. the group's free block count did not have those two blocks taken out of it
+#   8. the group's directory count said one, and there are two
+#   9. inode bitmap padding past the last inode was left clear, which says 'free'
+
+# and two more the kernel found first: blocks-per-group of 32768 needs 4 KiB blocks, and the
+# fragment size has to equal the block size. Both were rejected at mount, with the reason.

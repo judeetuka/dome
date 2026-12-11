@@ -9,7 +9,6 @@
 //! for the last one.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// The name a disk image is given inside a foundation directory.
 pub const DISK_IMAGE: &str = "disk.img";
@@ -44,7 +43,6 @@ pub fn create(directory: &Path, size_mib: u64) -> Result<PathBuf, String> {
     }
 
     let path = directory.join(DISK_IMAGE);
-    let blocks = size_mib.saturating_mul(1024);
 
     // The image is sparse until the guest writes to it, so a 64 MiB disk costs the metadata it
     // actually touches rather than 64 MiB of the host's space.
@@ -54,36 +52,23 @@ pub fn create(directory: &Path, size_mib: u64) -> Result<PathBuf, String> {
         .map_err(|error| format!("cannot size {}: {error}", path.display()))?;
     drop(file);
 
-    // mke2fs writes the superblock, the group descriptors and an empty root directory. Writing that
-    // by hand is a later task: it is a formatter, not a feature, and a wrong superblock is a disk
-    // that looks fine until it is mounted.
-    let output = Command::new("mke2fs")
-        .args([
-            "-q", "-F", "-t", "ext2", "-b", "1024", "-L", "dome", "-m", "0",
-        ])
-        .arg(&path)
-        .arg(blocks.to_string())
-        .output()
-        .map_err(|error| {
-            format!(
-                "cannot run mke2fs, which formats a disk image at build time: {error}. \
-                 Install e2fsprogs, or build with storage disabled."
-            )
-        })?;
+    // Formatted here rather than by a host tool: the same rule that produced our own tar and gzip
+    // reader. A build that needs e2fsprogs installed is a build that fails on a machine that has
+    // everything else it needs.
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
 
-    if !output.status.success() {
-        return Err(format!(
-            "mke2fs failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
+    crate::ext2::format(&mut file, size_mib.saturating_mul(1024 * 1024), "dome")?;
 
     Ok(path)
 }
 
 /// Seal an image for a recipient, writing the result beside it.
 ///
-/// The plaintext image already exists - mke2fs wrote it - so sealing is a copy through the encrypted
+/// The plaintext image already exists - the formatter wrote it - so sealing is a copy through the encrypted
 /// layer, unit by unit. The plaintext file is removed afterwards: a build that leaves both has
 /// produced the thing it was trying to prevent.
 pub fn seal(

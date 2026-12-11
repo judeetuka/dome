@@ -8,6 +8,7 @@ use dome_host_linux::{HostReport, ProbeRoot};
 pub mod base;
 pub mod chambers;
 pub mod disk;
+pub mod ext2;
 pub mod foundation_build;
 pub mod identity;
 pub mod kernel;

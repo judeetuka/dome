@@ -590,7 +590,11 @@ Rejected, and why:
 | EROFS, squashfs | read-only; the right shape for an immutable base, not for writes |
 | XFS | extents and B+ trees like ext4, but a much larger implementation and no shrinking |
 
-The image is still formatted by the host's @@mke2fs@@ at build time. That is a build tool, in the
+The image is formatted by Dome's own formatter (@@crates/dome-cli/src/ext2.rs@@): the layout is
+ext2's, which the kernel's ext4 driver mounts, and @@e2fsck@@ is asked to agree with it in the test
+suite. No host tool is needed. (The paragraph below records what this replaced.)
+
+The image was once formatted by the host's @@mke2fs@@ at build time. That is a build tool, in the
 same category as a compiler, and writing a formatter is a task of its own (T83) rather than a
 blocker: it changes what a *build* needs, not what a *chamber* can do.
 
