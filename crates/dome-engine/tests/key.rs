@@ -10,17 +10,20 @@ fn a_key_file_round_trips() {
     let text = pair.to_text();
 
     let read = Pair::from_text(&text).expect("a key file reads back");
-    assert_eq!(
-        read.public(),
-        pair.public(),
-        "the same key, not merely a key"
-    );
+
+    // Both halves have to survive the file, because a disk is sealed to both.
+    assert_eq!(read.public().x25519, pair.public().x25519);
+    assert_eq!(read.public().ml_kem, pair.public().ml_kem);
 }
 
 #[test]
 fn a_file_that_is_not_a_key_is_refused() {
     assert!(Pair::from_text("hello").is_err());
-    assert!(Pair::from_text("dome-key-v1\nnothex\n").is_err());
+    assert!(Pair::from_text("dome-key-v2\nnothex\n").is_err());
+    assert!(
+        Pair::from_text("dome-key-v2\n00\n00\n").is_err(),
+        "a short key is not a key"
+    );
 }
 
 #[test]
@@ -35,11 +38,11 @@ fn a_disk_is_opened_by_its_own_key_and_no_other() {
     assert!(media.read_at(0, &mut raw));
     let parsed = Header::from_bytes(&raw).expect("parsed");
 
-    let opened = unseal(&parsed, owner.secret()).expect("the owner opens it");
+    let opened = unseal(&parsed, &owner).expect("the owner opens it");
     assert_eq!(opened, [42u8; 32]);
 
     assert!(
-        unseal(&parsed, stranger.secret()).is_err(),
+        unseal(&parsed, &stranger).is_err(),
         "a stranger's key must not open the disk"
     );
 

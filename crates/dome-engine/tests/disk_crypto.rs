@@ -1,32 +1,24 @@
 //! A sealed disk, and the things that must not open it.
 
 use dome_engine::devices::virtio_blk::{BlockBackend, MemoryBackend};
-use dome_engine::disk_crypto::{DATA_START, Header, Sealed, seal, unseal};
-use x25519_dalek::StaticSecret;
+use dome_engine::disk_crypto::{DATA_START, Header, Sealed, format, is_sealed, unseal};
+use dome_engine::key::Pair;
 
-fn keypair() -> (StaticSecret, [u8; 32]) {
-    let secret = StaticSecret::random_from_rng(rand::thread_rng());
-    let public = x25519_dalek::PublicKey::from(&secret).to_bytes();
-    (secret, public)
-}
-
-fn sealed_disk() -> (Sealed<MemoryBackend>, StaticSecret) {
-    let (secret, public) = keypair();
+fn sealed_disk() -> (Sealed<MemoryBackend>, Pair) {
+    let pair = Pair::generate();
     let data_key = [7u8; 32];
 
-    let header = seal(&data_key, &public).expect("sealed");
+    let mut inner = MemoryBackend::new(DATA_START + 8 * 4096);
+    format(&mut inner, &data_key, &pair.public()).expect("formatted");
 
-    let mut inner = MemoryBackend::new(DATA_START + 4 * 4096);
-    dome_engine::disk_crypto::format(&mut inner, &data_key, &public).expect("formatted");
-
-    // The header, as it was written, parsed back: that is what a reopened image has to work with.
-    let mut raw = vec![0u8; header.to_bytes().len()];
+    // The header as written, parsed back: what a reopened image has to work with.
+    let mut raw = vec![0u8; 4096];
     assert!(inner.read_at(0, &mut raw));
     let parsed = Header::from_bytes(&raw).expect("parsed");
-    let recovered = unseal(&parsed, &secret).expect("unsealed");
+    let recovered = unseal(&parsed, &pair).expect("unsealed");
     assert_eq!(recovered, data_key, "the key survives the header");
 
-    (Sealed::new(inner, recovered), secret)
+    (Sealed::new(inner, recovered), pair)
 }
 
 #[test]
@@ -34,25 +26,24 @@ fn what_is_written_can_be_read_back() {
     let (mut disk, _) = sealed_disk();
 
     assert!(disk.write_at(0, b"inside the chamber"));
-    assert!(disk.write_at(4090, b"across two units"));
+    assert!(disk.write_at(4000, b"across two units"));
 
     let mut first = [0u8; 18];
     assert!(disk.read_at(0, &mut first));
     assert_eq!(&first, b"inside the chamber");
 
     let mut second = [0u8; 16];
-    assert!(disk.read_at(4090, &mut second));
+    assert!(disk.read_at(4000, &mut second));
     assert_eq!(&second, b"across two units");
 }
 
 #[test]
 fn the_media_does_not_contain_what_was_written() {
-    // The property that matters: someone who copies the image gets no plaintext.
-    let (_secret, public) = keypair();
+    let pair = Pair::generate();
     let data_key = [7u8; 32];
 
     let mut media = MemoryBackend::new(DATA_START + 4096);
-    dome_engine::disk_crypto::format(&mut media, &data_key, &public).expect("formatted");
+    format(&mut media, &data_key, &pair.public()).expect("formatted");
 
     {
         let mut disk = Sealed::new(&mut media, data_key);
@@ -71,40 +62,78 @@ fn the_media_does_not_contain_what_was_written() {
 
 #[test]
 fn the_wrong_key_does_not_open_the_disk() {
-    let (secret, public) = keypair();
-    let data_key = [9u8; 32];
-    let header = seal(&data_key, &public).expect("sealed");
+    let owner = Pair::generate();
+    let stranger = Pair::generate();
 
-    let (other, _) = keypair();
-    let error = unseal(&header, &other).expect_err("another key must not open it");
+    let data_key = [9u8; 32];
+    let header = dome_engine::disk_crypto::seal(&data_key, &owner.public()).expect("sealed");
+
+    let error = unseal(&header, &stranger).expect_err("another key must not open it");
     assert!(error.contains("does not open"), "{error}");
 
-    // And the right one does.
-    assert_eq!(unseal(&header, &secret).expect("opened"), data_key);
+    assert_eq!(unseal(&header, &owner).expect("opened"), data_key);
 }
 
 #[test]
-fn a_corrupted_sector_is_refused_rather_than_decrypted() {
-    let (secret, public) = keypair();
-    let data_key = [3u8; 32];
-    let mut header = seal(&data_key, &public).expect("sealed");
+fn a_corrupted_wrap_is_refused_rather_than_decrypted() {
+    let owner = Pair::generate();
+    let mut header = dome_engine::disk_crypto::seal(&[3u8; 32], &owner.public()).expect("sealed");
 
     // One byte of the wrapped key is enough: an AEAD checks before it says anything.
     header.wrapped[0] ^= 0xff;
 
     assert!(
-        unseal(&header, &secret).is_err(),
+        unseal(&header, &owner).is_err(),
         "tampering must not decrypt"
     );
 }
 
 #[test]
+fn a_corrupted_post_quantum_half_is_refused() {
+    let owner = Pair::generate();
+    let mut header = dome_engine::disk_crypto::seal(&[3u8; 32], &owner.public()).expect("sealed");
+
+    // The hybrid means the classical half alone is not enough: damage the lattice half and the disk
+    // still does not open, which is the property being bought.
+    let last = header.kem.len() - 1;
+    header.kem[last] ^= 0xff;
+
+    assert!(
+        unseal(&header, &owner).is_err(),
+        "the post-quantum half matters"
+    );
+}
+
+#[test]
 fn a_header_round_trips_and_a_foreign_file_is_refused() {
-    let (_, public) = keypair();
-    let header = seal(&[1u8; 32], &public).expect("sealed");
+    let owner = Pair::generate();
+    let header = dome_engine::disk_crypto::seal(&[1u8; 32], &owner.public()).expect("sealed");
 
     let parsed = Header::from_bytes(&header.to_bytes()).expect("parsed");
     assert_eq!(parsed, header);
+    assert_eq!(parsed.suite, 2, "the hybrid suite");
 
     assert!(Header::from_bytes(b"not a disk at all").is_err());
+}
+
+#[test]
+fn a_sealed_file_is_recognised_by_its_magic() {
+    let dir = std::env::temp_dir().join(format!("dome-sealed-magic-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("scratch");
+
+    let pair = Pair::generate();
+    let mut media = MemoryBackend::new(DATA_START + 4096);
+    format(&mut media, &[1u8; 32], &pair.public()).expect("formatted");
+
+    let path = dir.join("disk.sealed");
+    std::fs::write(&path, media.contents()).expect("write");
+
+    assert!(is_sealed(&path));
+
+    let plain = dir.join("disk.img");
+    std::fs::write(&plain, b"just a file").expect("write");
+    assert!(!is_sealed(&plain));
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

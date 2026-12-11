@@ -360,14 +360,15 @@ impl ChamberIo {
                     .map_err(|error| format!("cannot open {}: {error}", image.display()))?;
 
                 // The header is the first thing on the media, so it is read before the device can
-                // answer a single sector.
-                let mut raw = vec![0u8; 512];
+                // answer a single sector. The whole first block is read: a hybrid header carries a
+                // post-quantum ciphertext and does not fit in a sector.
+                let mut raw = vec![0u8; crate::disk_crypto::DATA_START as usize];
                 if !BlockBackend::read_at(&mut file, 0, &mut raw) {
                     return Err("cannot read the sealed header".to_owned());
                 }
 
                 let header = Header::from_bytes(&raw)?;
-                let data_key = unseal(&header, pair.secret())?;
+                let data_key = unseal(&header, &pair)?;
 
                 Box::new(Sealed::new(file, data_key))
             }

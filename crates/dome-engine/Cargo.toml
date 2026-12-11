@@ -15,6 +15,7 @@ x25519-dalek = { version = "2", features = ["static_secrets"] }
 rand = "0.8"
 thiserror = { workspace = true }
 dome-core = { path = "../dome-core" }
+ml-kem = { version = "0.3", features = ["getrandom"] }
 
 # KVM crates are Linux-only; other platforms get their own engine back end.
 [target.'cfg(target_os = "linux")'.dependencies]

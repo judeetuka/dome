@@ -1,0 +1,23 @@
+# the disk is sealed with both halves of a hybrid exchange
+
+# suite 2 = X25519 + ML-KEM-768, then ChaCha20-Poly1305 for the key wrap and for every unit.
+# The two shared secrets are concatenated (with the salt and the suite byte) into one HKDF input,
+# so breaking either one alone leaves the wrapping key unknown. That is the property bought, and
+# a test asserts it: damage the post-quantum ciphertext and the disk still does not open.
+
+# tests (all offline):
+#   a disk is opened by its own key and no other
+#   the media holds no plaintext (the sentence written to it is not in the file)
+#   a corrupted wrap is refused; a corrupted post-quantum half is refused
+#   a header round-trips, and a file that is not a sealed disk is refused
+#   a key file round-trips both halves, and a short or foreign file is refused
+
+# in a chamber, measured: the build seals a 32 MiB image, the chamber mounts it and writes, and the
+# sentence it wrote is not present in the file on the host.
+
+# one fault found by running it: the launcher read 512 bytes of header, but a hybrid header carries
+# a 1088-byte ML-KEM ciphertext, so the header was truncated ('shorter than its post-quantum
+# half'). It now reads the whole first block.
+
+# the crate: ml-kem 0.3.7, 53 KiB, 21 million downloads, from the RustCrypto family that already
+# provides the rest of this stack.
