@@ -34,10 +34,11 @@ pub const DATA_START: u64 = 4096;
 
 /// The encryption unit on the media. A sector of the block device is 512 bytes, which is smaller
 /// than an AEAD nonce wants to be reused at; 4 KiB is what a file system's own blocks look like.
+pub const UNIT_SIZE: u64 = 4096;
 const UNIT: u64 = 4096;
 
 /// How much plaintext fits in one unit: the authentication tag takes sixteen bytes of every one.
-const PAYLOAD: u64 = UNIT - 16;
+pub const PAYLOAD: u64 = UNIT - 16;
 
 /// A key wrapped for one recipient, and what is needed to unwrap it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +107,28 @@ impl Header {
             wrapped,
         })
     }
+}
+
+/// A fresh data key, from the system's randomness.
+pub fn new_data_key() -> [u8; 32] {
+    let mut key = [0u8; 32];
+    rand::Rng::fill(&mut rand::thread_rng(), &mut key);
+    key
+}
+
+/// Whether a file begins with a sealed header.
+///
+/// Checked before a disk is attached, so a sealed image without a key is an error with a name rather
+/// than a device that reads nonsense.
+pub fn is_sealed(path: &std::path::Path) -> bool {
+    use std::io::Read;
+
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+
+    let mut magic = [0u8; 8];
+    file.read_exact(&mut magic).is_ok() && &magic == MAGIC
 }
 
 /// Wrap a fresh data key for a recipient's public key.
@@ -249,6 +272,22 @@ impl<B: BlockBackend> Sealed<B> {
         let mut nonce = [0u8; 12];
         nonce[..8].copy_from_slice(&index.to_le_bytes());
         nonce
+    }
+}
+
+/// A boxed backend is a backend: a caller decides at runtime whether a disk is sealed, and the
+/// device should not have to care which.
+impl BlockBackend for Box<dyn BlockBackend> {
+    fn capacity(&self) -> u64 {
+        (**self).capacity()
+    }
+
+    fn read_at(&mut self, offset: u64, buffer: &mut [u8]) -> bool {
+        (**self).read_at(offset, buffer)
+    }
+
+    fn write_at(&mut self, offset: u64, buffer: &[u8]) -> bool {
+        (**self).write_at(offset, buffer)
     }
 }
 

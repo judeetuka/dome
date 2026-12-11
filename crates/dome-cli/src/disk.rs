@@ -61,6 +61,80 @@ pub fn create(directory: &Path, size_mib: u64) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Seal an image for a recipient, writing the result beside it.
+///
+/// The plaintext image already exists - mke2fs wrote it - so sealing is a copy through the encrypted
+/// layer, unit by unit. The plaintext file is removed afterwards: a build that leaves both has
+/// produced the thing it was trying to prevent.
+pub fn seal(
+    plain: &Path,
+    recipient: &Path,
+    output: &Path,
+) -> Result<(std::path::PathBuf, String), String> {
+    use dome_engine::devices::virtio_blk::{BlockBackend, FileBackend};
+    use dome_engine::disk_crypto::{Sealed, format};
+    use dome_engine::key::Pair;
+
+    let pair = Pair::from_text(
+        &std::fs::read_to_string(recipient)
+            .map_err(|error| format!("cannot read {}: {error}", recipient.display()))?,
+    )?;
+
+    // Only the public half is needed to seal; the secret is here because both live in one key file.
+    let public = pair.public();
+
+    let size = size_of(plain);
+    let sealed_path = output.to_path_buf();
+
+    // Each unit spends sixteen bytes on its tag, so the sealed file is larger than the plaintext by
+    // one tag per unit - and a sealed view that claimed the plaintext's size would lose its tail.
+    let units = size.div_ceil(dome_engine::disk_crypto::PAYLOAD);
+    let capacity =
+        dome_engine::disk_crypto::DATA_START + units * dome_engine::disk_crypto::UNIT_SIZE;
+
+    let file = std::fs::File::create(&sealed_path)
+        .map_err(|error| format!("cannot create {}: {error}", sealed_path.display()))?;
+    file.set_len(capacity)
+        .map_err(|error| format!("cannot size {}: {error}", sealed_path.display()))?;
+    drop(file);
+
+    let mut media = FileBackend::open(&sealed_path)
+        .map_err(|error| format!("cannot open {}: {error}", sealed_path.display()))?;
+
+    let data_key = dome_engine::disk_crypto::new_data_key();
+    let header = format(&mut media, &data_key, &public)?;
+
+    // The plaintext is copied through the sealed view, so the media only ever holds ciphertext.
+    let mut source = FileBackend::open(plain)
+        .map_err(|error| format!("cannot open {}: {error}", plain.display()))?;
+
+    let mut disk = Sealed::new(&mut media, data_key);
+    let mut buffer = vec![0u8; 64 * 1024];
+    let mut at = 0u64;
+
+    while at < size {
+        let take = (size - at).min(buffer.len() as u64) as usize;
+
+        if !BlockBackend::read_at(&mut source, at, &mut buffer[..take]) {
+            return Err(format!("cannot read {} at {at}", plain.display()));
+        }
+
+        if !disk.write_at(at, &buffer[..take]) {
+            return Err(format!("cannot seal {} at {at}", plain.display()));
+        }
+
+        at += take as u64;
+    }
+
+    // A build that leaves the plaintext behind has produced what it was trying to prevent.
+    std::fs::remove_file(plain)
+        .map_err(|error| format!("cannot remove {}: {error}", plain.display()))?;
+
+    // The caller prints this: the units and the suite are what a person needs to see to know the
+    // image is sealed and by which scheme.
+    Ok((sealed_path, format!("{}", header.suite)))
+}
+
 /// The size of an image already on disk, in bytes.
 pub fn size_of(path: &Path) -> u64 {
     std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0)

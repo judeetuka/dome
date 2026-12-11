@@ -250,7 +250,17 @@ fn boot_inner(options: &RunOptions) -> Result<String, String> {
         // a foundation directory is the whole description of a chamber.
         let disk = initramfs.with_file_name(crate::disk::DISK_IMAGE);
 
-        if disk.is_file() {
+        // A sealed disk is named for itself, and carries the key that opens it.
+        let sealed = initramfs.with_file_name("disk.sealed");
+        let key = initramfs.with_file_name("disk.key");
+
+        if sealed.is_file() {
+            request.disk = Some(sealed);
+
+            if let Ok(path) = std::fs::read_to_string(&key) {
+                request.disk_key = Some(std::path::PathBuf::from(path.trim()));
+            }
+        } else if disk.is_file() {
             request.disk = Some(disk);
         }
 

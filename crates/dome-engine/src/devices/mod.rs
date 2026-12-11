@@ -332,6 +332,59 @@ impl ChamberIo {
         Ok(())
     }
 
+    /// Attach a disk, sealed or not, depending on whether a key is named.
+    ///
+    /// The device is the same either way: what changes is whether the bytes the guest writes ever
+    /// reach the media in a form somebody can read.
+    pub fn attach_disk_maybe_sealed(
+        &mut self,
+        image: &std::path::Path,
+        key: Option<&std::path::Path>,
+    ) -> Result<(), String> {
+        use crate::devices::virtio_blk::{BlockBackend, FileBackend, VirtioBlk};
+        use crate::disk_crypto::{Header, Sealed, unseal};
+        use crate::key::Pair;
+
+        let backend: Box<dyn BlockBackend> = match key {
+            None => Box::new(
+                FileBackend::open(image)
+                    .map_err(|error| format!("cannot open {}: {error}", image.display()))?,
+            ),
+            Some(key) => {
+                let pair = Pair::from_text(
+                    &std::fs::read_to_string(key)
+                        .map_err(|error| format!("cannot read {}: {error}", key.display()))?,
+                )?;
+
+                let mut file = FileBackend::open(image)
+                    .map_err(|error| format!("cannot open {}: {error}", image.display()))?;
+
+                // The header is the first thing on the media, so it is read before the device can
+                // answer a single sector.
+                let mut raw = vec![0u8; 512];
+                if !BlockBackend::read_at(&mut file, 0, &mut raw) {
+                    return Err("cannot read the sealed header".to_owned());
+                }
+
+                let header = Header::from_bytes(&raw)?;
+                let data_key = unseal(&header, pair.secret())?;
+
+                Box::new(Sealed::new(file, data_key))
+            }
+        };
+
+        let index = self.virtio_windows().len() as u64;
+        let base = VIRTIO_MMIO_BASE + index * VIRTIO_MMIO_SIZE;
+
+        self.devices
+            .add(Box::new(crate::devices::virtio_mmio::VirtioMmio::new(
+                base,
+                VirtioBlk::new(backend),
+            )));
+
+        Ok(())
+    }
+
     /// Attach the file aperture: one host directory, served over 9P.
     pub fn attach_aperture(&mut self, directory: &std::path::Path) -> Result<(), String> {
         use crate::devices::virtio_9p::Virtio9p;

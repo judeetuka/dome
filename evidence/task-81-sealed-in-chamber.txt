@@ -1,0 +1,23 @@
+# a sealed disk in a chamber, measured
+
+# build:    disk:      .../foundation/disk.sealed (32 MiB)
+#           sealed:    .../foundation/disk.sealed (suite 1)
+#           and no disk.img left beside it
+# chamber:  storage: wrote 40 bytes to /data/probe.txt   (the disk is mounted and writable)
+# media:    the sentence the chamber wrote is NOT in the file, byte for byte
+
+# so the chain works: mke2fs formats a plaintext image, the builder copies it through the sealed
+# layer unit by unit, deletes the plaintext, records the key beside the image, the launcher opens
+# the header with that key, and the guest writes to a disk whose bytes on the host mean nothing.
+
+# the recipe is three lines:
+#   [foundation]
+#   storage_mib = 32
+#   sealed_to = "disk.key"    # the key file the disk is sealed to
+#   key = "disk.key"          # the key the chamber opens it with
+
+# two faults found by running it, neither visible in a unit test:
+#   - the sealed file was sized like the plaintext, but every 4 KiB unit spends 16 bytes on its
+#     authentication tag, so sealing lost the tail of the image ('cannot seal ... at 33357824')
+#   - the plaintext image has to be removed by the seal step, or a build leaves behind exactly the
+#     readable disk it was supposed to prevent

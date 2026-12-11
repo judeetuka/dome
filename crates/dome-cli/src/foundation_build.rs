@@ -49,6 +49,34 @@ pub struct BuildOptions {
     pub shell_root: PathBuf,
 }
 
+/// Resolve a path a recipe wrote: against the recipe's directory, with "~" as the home directory.
+///
+/// The same rule as a share's, in one place, so a recipe never means two things.
+fn resolve_named(value: &str, recipe: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let expanded = if let Some(rest) = value.strip_prefix("~/") {
+        std::path::PathBuf::from(
+            std::env::var("HOME")
+                .map_err(|_| "cannot expand ~ because HOME is not set".to_owned())?,
+        )
+        .join(rest)
+    } else {
+        std::path::PathBuf::from(value)
+    };
+
+    let candidate = if expanded.is_absolute() {
+        expanded
+    } else {
+        recipe
+            .parent()
+            .map(|parent| parent.join(&expanded))
+            .unwrap_or(expanded)
+    };
+
+    candidate
+        .canonicalize()
+        .map_err(|error| format!("cannot find {value}: {error}"))
+}
+
 /// Build a foundation directory and report what it contains.
 pub fn build(options: &BuildOptions) -> Result<String, String> {
     let merged = load_merged(&options.recipe).map_err(|error| error.to_string())?;
@@ -402,7 +430,35 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
     // The disk, if the recipe asked for one. It is created after the image so a build that fails
     // earlier does not leave a formatter's output behind as if it were finished.
     if recipe.storage_mib > 0 {
-        let path = crate::disk::create(&options.output, recipe.storage_mib)?;
+        let plain = crate::disk::create(&options.output, recipe.storage_mib)?;
+
+        // Sealed, if the recipe named a recipient. Sealing removes the plaintext image: a build that
+        // leaves both behind has produced the thing it was meant to prevent.
+        let path = match recipe.sealed_to.as_deref() {
+            None => plain,
+            Some(recipient) => {
+                let recipient = resolve_named(recipient, &options.recipe)?;
+                let sealed = options.output.join("disk.sealed");
+                let summary = crate::disk::seal(&plain, &recipient, &sealed)?;
+                report.push_str(&format!(
+                    "  sealed:    {} (suite {})\n",
+                    summary.0.display(),
+                    summary.1
+                ));
+
+                if let Some(key) = recipe.disk_key.as_deref() {
+                    let key = resolve_named(key, &options.recipe)?;
+                    std::fs::write(
+                        options.output.join("disk.key"),
+                        key.to_string_lossy().as_bytes(),
+                    )
+                    .map_err(|error| format!("cannot record the key: {error}"))?;
+                }
+
+                sealed
+            }
+        };
+
         report.push_str(&format!(
             "  disk:      {} ({} MiB)\n",
             path.display(),

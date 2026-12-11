@@ -535,6 +535,10 @@ pub struct Recipe {
     pub name: String,
     /// Disk to give the chamber, in MiB. Zero means the root lives in RAM and nothing survives.
     pub storage_mib: u64,
+    /// The key a sealed disk is sealed to, as the recipe wrote it.
+    pub sealed_to: Option<String>,
+    /// The key that opens a sealed disk, as the recipe wrote it.
+    pub disk_key: Option<String>,
     /// Which userland the image starts from.
     pub base: Base,
     /// Target architecture.
@@ -582,6 +586,8 @@ impl Recipe {
         Self {
             name: name.to_owned(),
             storage_mib: 0,
+            sealed_to: None,
+            disk_key: None,
             base: Base::Default,
             arch: arch.to_owned(),
             kernel: "dome-minimal".to_owned(),
@@ -625,6 +631,13 @@ impl Recipe {
             /// Disk to give the chamber, in MiB. Zero means no disk: a root in RAM only.
             #[serde(default)]
             storage_mib: u64,
+            /// Seal the disk to this key file, so the image on the host is not a readable disk.
+            #[serde(default)]
+            sealed_to: Option<String>,
+            /// The key that opens it. Named here because a chamber cannot run without one, and a
+            /// build that sealed a disk nobody can open has produced an expensive brick.
+            #[serde(default)]
+            key: Option<String>,
             /// Which userland the image starts from. "default" is the one described in
             /// docs/foundations.md: a kernel, a shell, a Rust userland and a runtime, and nothing
             /// from a distribution.
@@ -744,6 +757,8 @@ impl Recipe {
         let recipe = Self {
             name: file.foundation.name,
             storage_mib: file.foundation.storage_mib,
+            sealed_to: file.foundation.sealed_to,
+            disk_key: file.foundation.key,
             base,
             arch: file.foundation.arch,
             kernel: file.foundation.kernel,

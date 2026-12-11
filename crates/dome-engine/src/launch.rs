@@ -40,6 +40,8 @@ pub struct LaunchRequest {
     pub disk: Option<PathBuf>,
     /// Optional directory shown inside the chamber: a share of the host.
     pub share: Option<PathBuf>,
+    /// Optional key for a sealed disk. Without it, a sealed image is not opened at all.
+    pub disk_key: Option<PathBuf>,
     /// Kernel command line.
     pub cmdline: String,
     /// Apply the process cage before running the guest.
@@ -71,6 +73,7 @@ impl LaunchRequest {
             initramfs: None,
             disk: None,
             share: None,
+            disk_key: None,
             cmdline: "console=ttyS0 earlyprintk=ttyS0 panic=1".to_owned(),
             cage: false,
             timeout: Duration::from_secs(60),
@@ -151,7 +154,16 @@ pub const VIRTIO_GSI: u32 = 5;
 /// disagreement that looks like a broken image.
 fn attach_disk(request: &LaunchRequest, io: &mut ChamberIo) -> Result<(), EngineError> {
     if let Some(image) = &request.disk {
-        io.attach_disk(image)
+        // A sealed disk without its key is refused rather than attached: the alternative is a device
+        // that answers every read with garbage, which looks like a corrupt file system.
+        if request.disk_key.is_none() && crate::disk_crypto::is_sealed(image) {
+            return Err(EngineError::Setup(format!(
+                "{} is sealed and no key was given",
+                image.display()
+            )));
+        }
+
+        io.attach_disk_maybe_sealed(image, request.disk_key.as_deref())
             .map_err(|error| EngineError::Setup(error.to_string()))?;
     }
 
