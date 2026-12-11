@@ -1,0 +1,17 @@
+# a Buildroot recipe, and what has not been done with it
+
+# written: foundations/buildroot/ -- dome-minimal.config (musl, static, busybox, our kernel
+# profile, cpio.gz rootfs), build.sh (invokes Buildroot, assembles the foundation directory,
+# refuses above 50 MiB), README.md (version requirement, prerequisites, output).
+
+# checked by cargo test -p dome-cli --test buildroot_recipe (4 tests): the files exist, the script
+# parses as shell, it refuses without BUILDROOT_DIR and names what is missing, and the defconfig
+# asks for what a foundation needs and for nothing that is a distribution.
+
+# NOT DONE, and the acceptance criteria say it plainly: the build has never been run here.
+# Buildroot is not installed, and fetching it (with the toolchain and kernel it then downloads) is
+# well past this project's data budget. The task's own criterion - 'built foundation boots in a
+# chamber' - is therefore unverified.
+
+# so the recipe is untested, not wrong. The script reports exactly where it fails, which is the
+# most a recipe can offer without a build.
