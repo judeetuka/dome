@@ -96,16 +96,33 @@ fn an_arm64_foundation_boots_and_runs_our_init() {
 
     let built = foundation(&dir, &kernel, &init);
 
+    // The machine, written by us rather than by the emulator: if the kernel boots with this, the
+    // device tree is ours and not QEMU's.
+    let dtb = dir.join("machine.dtb");
+    let tree = dome_cli::devicetree::virt(512, 1, "console=ttyAMA0 panic=1");
+    std::fs::write(&dtb, dome_cli::devicetree::serialize(&tree)).expect("a device tree");
+
     // One emulated machine: virt, 512 MiB of memory, the PL011 console, nothing else.
     //
     // The boot is capped rather than timed by luck: a chamber's init stays alive when it has
     // nothing to run, so waiting for qemu to exit means waiting forever.
     let mut child = Command::new(qemu)
-        .args(["-M", "virt", "-cpu", "cortex-a72", "-smp", "1", "-m", "512"])
+        .args([
+            "-M",
+            "virt,gic-version=3",
+            "-cpu",
+            "max",
+            "-smp",
+            "1",
+            "-m",
+            "512",
+        ])
         .arg("-kernel")
         .arg(built.join(FOUNDATION_KERNEL))
         .arg("-initrd")
         .arg(built.join(FOUNDATION_INITRAMFS))
+        .arg("-dtb")
+        .arg(&dtb)
         .args([
             "-append",
             "console=ttyAMA0 panic=1",

@@ -7,6 +7,7 @@ use dome_host_linux::{HostReport, ProbeRoot};
 
 pub mod base;
 pub mod chambers;
+pub mod devicetree;
 pub mod disk;
 pub mod ext2;
 pub mod foundation_build;
@@ -292,6 +293,22 @@ enum KernelAction {
         /// The architecture to build for
         #[arg(long, value_name = "ARCH", default_value = "x86_64")]
         arch: String,
+    },
+
+    /// Write the device tree for a machine
+    Dtb {
+        /// Memory in mebibytes
+        #[arg(long, value_name = "MIB", default_value = "512")]
+        memory: u64,
+        /// How many cpus
+        #[arg(long, value_name = "N", default_value = "1")]
+        cpus: u32,
+        /// The kernel command line the loader passes
+        #[arg(long, value_name = "ARGS", default_value = "console=ttyAMA0")]
+        bootargs: String,
+        /// Where to write it
+        #[arg(long, value_name = "FILE")]
+        output: PathBuf,
     },
 
     /// Install a kernel image under a profile name
@@ -583,6 +600,25 @@ fn dispatch(command: Commands) -> Result<String, CliError> {
                     base,
                 })
                 .map_err(CliError::Failed)
+            }
+            KernelAction::Dtb {
+                memory,
+                cpus,
+                bootargs,
+                output,
+            } => {
+                let tree = devicetree::virt(memory, cpus, &bootargs);
+                let bytes = devicetree::serialize(&tree);
+
+                std::fs::write(&output, &bytes)
+                    .map_err(|error| format!("cannot write {}: {error}", output.display()))
+                    .map_err(CliError::Failed)?;
+
+                Ok(format!(
+                    "wrote {} device tree, {} bytes",
+                    bytes.len(),
+                    bytes.len()
+                ))
             }
             KernelAction::Import { profile, from } => {
                 kernel::import(&kernel::kernel_root(), &profile, &from).map_err(CliError::Failed)

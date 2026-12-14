@@ -1,0 +1,23 @@
+# a device tree of our own
+
+# crates/dome-cli/src/devicetree.rs writes the flattened format (FDT) directly: nodes,
+# properties, a strings block, a memory reservation map, big-endian cells.
+#
+# dome kernel dtb --memory 512 --cpus 1 --bootargs 'console=ttyAMA0' --output machine.dtb
+
+# judged twice:
+#   dtc -I dtb -O dts accepts it and prints the tree we meant (the reference implementation of the
+#     format, so a tree it cannot read is a tree no kernel can read)
+#   a real kernel boots from it: qemu -dtb machine.dtb, no earlycon, and dome-init runs as pid 1
+
+# what the kernel taught us, in order:
+#   1. a cpu node without enable-method = "psci" does not come up
+#   2. an interrupt without interrupt-parent belongs to no controller
+#   3. the PL011 is a primecell: without a fixed clock and clocks/clock-names, its driver never
+#      probes, and the boot is silent past earlycon
+#   4. describing GICv3 to a machine that has GICv2 (QEMU virt's default) is a synchronous
+#      external abort inside gic_of_init - not a polite refusal
+#   5. the GICv2 cpu interface is 64 KiB, not 4 KiB
+
+# and the ground truth for all of it was qemu -M virt,dumpdtb=FILE: read what the machine says
+# it is, rather than guessing from memory.
