@@ -60,9 +60,19 @@ pub fn import(root: &Path, profile: &str, source: &Path) -> Result<String, Strin
     let bytes = std::fs::read(source)
         .map_err(|error| format!("cannot read {}: {error}", source.display()))?;
 
-    // A kernel image starts with the boot signature; anything else is a mistake worth catching
-    // here rather than at boot.
-    if bytes.len() < 1024 || &bytes[510..512] != b"\x55\xaa" {
+    // A kernel image carries a signature of its own architecture's kind; anything else is a mistake
+    // worth catching here rather than at boot.
+    //
+    // x86 has the MBR boot flag at 510 and the "HdrS" marker the bootloader looks for. arm64 has
+    // "ARM\x64" at offset 56, the little-endian word 0x644d5241. Two signatures, one rule: a file
+    // that claims to be a kernel must say so in the way its architecture says it.
+    let x86 = bytes.len() >= 1024 && &bytes[510..512] == b"\x55\xaa";
+    let arm64 = bytes.len() >= 64
+        && u32::from_le_bytes(bytes[56..60].try_into().expect("4 bytes")) == 0x644d_5241;
+
+    let looks_like_kernel = x86 || arm64;
+
+    if !looks_like_kernel {
         return Err(format!(
             "{} does not look like a bootable kernel image (no boot signature)",
             source.display()

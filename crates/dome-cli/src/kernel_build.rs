@@ -36,6 +36,82 @@ pub struct BuildOptions {
     pub cache: PathBuf,
     /// The configuration fragment, checked in beside the code.
     pub fragment: PathBuf,
+    /// The architecture: x86_64 (the default) or arm64.
+    pub arch: Arch,
+    /// The configuration to start from, before the fragment is applied.
+    ///
+    /// defconfig is a general-purpose kernel for every machine of an architecture; allnoconfig is
+    /// nothing at all, and then the fragment names what a chamber needs. The second is what a
+    /// minimal profile means, but a fragment cannot turn things off that the dependencies of other
+    /// options insist on, so the base decides how much there is to remove.
+    pub base: String,
+}
+
+/// The architectures a kernel can be built for.
+///
+/// Named as a person says them, and mapped here to what Kbuild calls them, because Kbuild's names
+/// are a detail of Kbuild.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Arch {
+    X86_64,
+    Arm64,
+}
+
+impl Arch {
+    /// The name Kbuild knows this architecture by.
+    pub fn kbuild(self) -> &'static str {
+        match self {
+            Self::X86_64 => "x86_64",
+            Self::Arm64 => "arm64",
+        }
+    }
+
+    /// The name a person says.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::X86_64 => "x86_64",
+            Self::Arm64 => "arm64",
+        }
+    }
+
+    /// Read a name, refusing what is not an architecture.
+    pub fn parse(name: &str) -> Result<Self, String> {
+        match name {
+            "x86_64" | "amd64" | "x86" => Ok(Self::X86_64),
+            "arm64" | "aarch64" => Ok(Self::Arm64),
+            other => Err(format!(
+                "unknown architecture {other:?}: the architectures are x86_64 and arm64"
+            )),
+        }
+    }
+
+    /// Where Kbuild puts the finished kernel image.
+    pub fn image_path(self) -> &'static str {
+        match self {
+            Self::X86_64 => "arch/x86/boot/bzImage",
+            Self::Arm64 => "arch/arm64/boot/Image",
+        }
+    }
+
+    /// The make target that builds it.
+    pub fn target(self) -> &'static str {
+        match self {
+            Self::X86_64 => "bzImage",
+            Self::Arm64 => "Image",
+        }
+    }
+
+    /// The settings every invocation of make needs for this architecture.
+    ///
+    /// arm64 is built with clang and lld: a cross compiler is a download and a version to pin,
+    /// while LLVM is one toolchain that already targets every architecture it was built with. The
+    /// x86_64 build keeps gcc, because that is what built the kernel that boots today.
+    pub fn settings(self) -> Vec<&'static str> {
+        match self {
+            Self::X86_64 => vec![],
+            Self::Arm64 => vec!["ARCH=arm64", "LLVM=1"],
+        }
+    }
 }
 
 /// Where a version's tarball lives on kernel.org.
@@ -129,7 +205,10 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
     // build resumable: a kernel build is minutes long and may be interrupted.
     let config = source.join(".config");
     if !config.is_file() {
-        run(&source, &["defconfig"], "defconfig")?;
+        let arch = options.arch;
+        let mut configure = arch.settings();
+        configure.push(&options.base);
+        run(&source, &configure, &options.base)?;
 
         let fragment = std::fs::read_to_string(&options.fragment)
             .map_err(|error| format!("cannot read {}: {error}", options.fragment.display()))?;
@@ -142,7 +221,9 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
         std::fs::write(&config, existing)
             .map_err(|error| format!("cannot write the config: {error}"))?;
 
-        run(&source, &["olddefconfig"], "olddefconfig")?;
+        let mut resolve = arch.settings();
+        resolve.push("olddefconfig");
+        run(&source, &resolve, "olddefconfig")?;
     }
 
     let jobs = options.jobs.unwrap_or_else(|| {
@@ -153,19 +234,21 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
 
     // KCFLAGS rather than patched Makefiles: GCC 16 defaults to C23 and this kernel predates it,
     // and WERROR=0 because a warning from a newer compiler is not a reason to refuse to build.
-    run(
-        &source,
-        &[
-            "-j",
-            &jobs.to_string(),
-            "WERROR=0",
-            "KCFLAGS=-std=gnu11",
-            "bzImage",
-        ],
-        "make bzImage",
-    )?;
+    let arch = options.arch;
+    let jobs_text = jobs.to_string();
 
-    let image = source.join("arch/x86/boot/bzImage");
+    let mut compile = arch.settings();
+    compile.extend(["-j", &jobs_text, "WERROR=0"]);
+
+    // GCC 16 defaults to C23 and this kernel predates it; clang is told the same where it matters.
+    if arch == Arch::X86_64 {
+        compile.push("KCFLAGS=-std=gnu11");
+    }
+
+    compile.push(arch.target());
+    run(&source, &compile, &format!("make {}", arch.target()))?;
+
+    let image = source.join(arch.image_path());
     let size = std::fs::metadata(&image)
         .map_err(|error| format!("no kernel image at {}: {error}", image.display()))?
         .len();

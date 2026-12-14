@@ -289,6 +289,9 @@ enum KernelAction {
         /// Where sources and tarballs live
         #[arg(long, value_name = "DIR")]
         cache: Option<PathBuf>,
+        /// The architecture to build for
+        #[arg(long, value_name = "ARCH", default_value = "x86_64")]
+        arch: String,
     },
 
     /// Install a kernel image under a profile name
@@ -543,6 +546,7 @@ fn dispatch(command: Commands) -> Result<String, CliError> {
                 version,
                 profile,
                 jobs,
+                arch,
                 cache,
             } => {
                 let cache = cache.unwrap_or_else(|| {
@@ -557,17 +561,26 @@ fn dispatch(command: Commands) -> Result<String, CliError> {
                     base.join("dome").join("kernels")
                 });
 
-                // The fragment ships with the workspace, so the build is described by the repo
-                // rather than by what someone did in a terminal once.
-                let fragment = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../kernels/dome-minimal.fragment");
+                // The profile names its fragment and, optionally, the configuration it starts
+                // from. A hardcoded path here meant an arm64 build silently used the x86
+                // fragment and produced an x86-configured arm64 kernel.
+                let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../kernels");
+                let fragment = directory.join(format!("{profile}.fragment"));
+
+                let base = std::fs::read_to_string(directory.join(format!("{profile}.base")))
+                    .map(|text| text.trim().to_owned())
+                    .ok()
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or_else(|| "defconfig".to_owned());
 
                 kernel_build::build(&kernel_build::BuildOptions {
+                    arch: kernel_build::Arch::parse(&arch).map_err(CliError::Usage)?,
                     version,
                     profile,
                     jobs,
                     cache,
                     fragment,
+                    base,
                 })
                 .map_err(CliError::Failed)
             }

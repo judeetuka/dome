@@ -1,0 +1,34 @@
+# an arm64 kernel, built by Dome and booting
+
+# build: dome kernel build --version 7.3.6 --profile dome-minimal-arm64 --arch arm64
+#        built Linux 7.3.6  image: 7710728 bytes  (x86_64 dome-minimal is ~20 MB compressed
+#        foundation; this kernel alone is 7.4 MB)
+#        profile installed: ~/.local/share/dome/kernels/dome-minimal-arm64/vmlinuz
+
+# boot (qemu-system-aarch64, TCG, -M virt -cpu cortex-a72):
+#   Run /init as init process
+#   dome-init: console-open-ok
+#   running as iam (1000:1000) in /home/iam
+#   dome-init: starting as pid 1
+#   nothing to run, staying alive
+
+# the test: cargo test -p dome-cli --test arm64_boot -- --ignored
+#   builds a foundation from the arm64 profile and an aarch64 dome-init, boots it, and asserts the
+#   kernel reached init, init ran to its end, and the image carries the arm64 header.
+
+# three faults found on the way, all of which produced a plausible wrong answer:
+#   1. the fragment path was hardcoded to kernels/dome-minimal.fragment, so an arm64 build used
+#      the x86 fragment and produced an x86-configured arm64 kernel. The profile now names its
+#      fragment.
+#   2. trimming defconfig with =n does not trim: dependencies of options defconfig keeps switch
+#      them back on, which is how ARCH_QCOM=n produced a kernel full of Qualcomm clock drivers.
+#      A profile can now name its base, and this one starts from allnoconfig (1917 config lines
+#      instead of 10613).
+#   3. the image importer only knew the x86 boot signature and refused a perfectly good arm64
+#      Image. It now accepts the arm64 header (0x644d5241 at offset 56).
+
+# limits, recorded:
+#   - the boot is QEMU TCG; our own engine has no arm64 support yet (that is T50/T51).
+#   - the foundation still embeds x86 userland binaries (fetcher, userland) because the builder
+#     has one architecture for its own pieces. Only init is aarch64 here.
+#   - no device tree of our own yet: QEMU generates one, which is what T65 is for.

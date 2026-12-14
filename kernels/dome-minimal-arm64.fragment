@@ -1,0 +1,69 @@
+# Dome foundation kernel for arm64: the same chamber, on a machine that is not x86.
+#
+# Built from allnoconfig, not defconfig. arm64's defconfig is a general-purpose kernel for a
+# hundred boards, and a fragment cannot turn most of it off: dependencies of options it keeps
+# switch them back on, which is how an 'ARCH_QCOM=n' line produced a kernel with Qualcomm clock
+# drivers in it. Starting from nothing and naming what a chamber needs is the only honest way to
+# call the result minimal.
+
+# The machine: QEMU's virt, one device tree, virtio-mmio devices.
+CONFIG_ARM64_VA_BITS_48=y
+CONFIG_SMP=y
+CONFIG_NR_CPUS=8
+
+# Interrupts, timers and the platform call interface, built in: a module here is a boot that
+# stops at the first tick.
+CONFIG_ARM_GIC=y
+CONFIG_ARM_GIC_V3=y
+CONFIG_ARM_ARCH_TIMER=y
+CONFIG_ARM_PSCI_FW=y
+
+# The console. Everything a chamber says arrives through it.
+CONFIG_TTY=y
+CONFIG_SERIAL_AMBA_PL011=y
+CONFIG_SERIAL_AMBA_PL011_CONSOLE=y
+CONFIG_PRINTK=y
+
+# A userspace: processes, an elf loader, the few filesystems a process expects.
+CONFIG_MULTIUSER=y
+CONFIG_BINFMT_ELF=y
+CONFIG_EPOLL=y
+CONFIG_FUTEX=y
+CONFIG_SIGNALFD=y
+CONFIG_TIMERFD=y
+CONFIG_EVENTFD=y
+CONFIG_SHMEM=y
+CONFIG_TMPFS=y
+CONFIG_PROC_FS=y
+CONFIG_SYSFS=y
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+
+# A chamber's root is an initramfs, compressed with gzip because that is what we write.
+CONFIG_BLK_DEV_INITRD=y
+CONFIG_RD_GZIP=y
+
+# Storage.
+CONFIG_BLOCK=y
+CONFIG_EXT4_FS=y
+CONFIG_EXT4_USE_FOR_EXT2=y
+
+# The network and the file aperture, both over virtio.
+CONFIG_NET=y
+CONFIG_UNIX=y
+CONFIG_INET=y
+CONFIG_PACKET=y
+CONFIG_VIRTIO=y
+CONFIG_VIRTIO_MMIO=y
+CONFIG_VIRTIO_BLK=y
+CONFIG_VIRTIO_NET=y
+CONFIG_NET_9P=y
+CONFIG_NET_9P_VIRTIO=y
+CONFIG_9P_FS=y
+
+# Nothing loaded later, and nothing to plug in.
+CONFIG_MODULES=n
+CONFIG_PCI=n
+CONFIG_USB_SUPPORT=n
+CONFIG_DRM=n
+CONFIG_SOUND=n

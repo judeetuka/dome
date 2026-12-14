@@ -74,6 +74,8 @@ fn the_checked_in_fragment_covers_what_a_chamber_needs() {
         jobs: Some(2),
         cache: std::path::PathBuf::from("/nonexistent"),
         fragment: std::path::PathBuf::from("/nonexistent.fragment"),
+        arch: dome_cli::kernel_build::Arch::X86_64,
+        base: "defconfig".to_owned(),
     };
 
     assert_eq!(options.version, "7.3.6");
