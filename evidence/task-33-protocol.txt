@@ -1,0 +1,23 @@
+# the sentinel protocol: framing, messages, and what is refused
+
+# crates/dome-guest-agent/src/protocol.rs - a frame is a u16 type, a u32 length, and that many
+# bytes of payload, little-endian. No transport is named anywhere in the encoding: vsock is the
+# first carrier and a virtio-serial port is the fallback for hypervisors that have none.
+
+# messages: Heartbeat, FreezeRequest, FreezeComplete, ResizeRequest, ShutdownRequest,
+# CapabilityAnnounce. Numbers assigned once, never reused.
+
+# tests (13):
+#   every message type round-trips
+#   a frame is header + payload and nothing else (golden bytes, so endianness is written down)
+#   a heartbeat is eight bytes of counter, little-endian
+#   a short frame, an oversized length, a short payload, trailing bytes, an unknown type, a
+#     payload of the wrong size, a flag that is not 0 or 1, and text that is not text are each
+#     refused with a distinct error
+#   type numbers are unique and name themselves back
+
+# trust model, documented in docs/sentinel.md: sentinel telemetry is useful but not authoritative;
+# a compromised chamber can lie. The host enforces with what it controls.
+
+# the constraint that shaped the test set: a length is refused before it is used, so a corrupt
+# frame cannot become a four-gigabyte allocation.
