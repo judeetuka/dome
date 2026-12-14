@@ -1,4 +1,4 @@
-//! Reading a tar archive, because an installer unpacks one.
+//! Reading a tar archive, because an installer unpacks one and a base image arrives as one.
 //!
 //! The format is small enough to own: 512-byte headers, a name, a size, and the data. Only the
 //! ustar fields that a release archive actually uses are read, and anything unexpected is refused
@@ -70,9 +70,11 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Entry>, String> {
             b'2' => {
                 let target = text(&header[157..257]);
 
-                // A link that leaves the destination is how an archive escapes it.
-                if target.starts_with('/') || target.split('/').any(|part| part == "..") {
-                    return Err(format!("link {path} points outside the destination"));
+                // A link is safe when it resolves inside the root being built. Not "when it has no
+                // ..": a rootfs is full of links like ../../bin that stay inside. An absolute
+                // target is also inside: the kernel resolves it against that root, not the host.
+                if escapes(&path, &target) {
+                    return Err(format!("link {path} points outside the root"));
                 }
 
                 entry.symlink = Some(target);
@@ -121,4 +123,38 @@ fn octal(bytes: &[u8]) -> Result<usize, String> {
 /// Whether a path stays inside the destination.
 fn safe(path: &str) -> bool {
     !path.is_empty() && !path.starts_with('/') && !path.split('/').any(|part| part == "..")
+}
+
+/// Whether a link at `path` pointing at `target` would leave the root it is being unpacked into.
+///
+/// Counts depth rather than banning "..": a relative link that climbs and comes back is inside,
+/// and a link that climbs past the top is not.
+fn escapes(path: &str, target: &str) -> bool {
+    let mut depth = if target.starts_with('/') {
+        0i32
+    } else {
+        path.rsplit_once('/')
+            .map(|(directory, _)| {
+                directory
+                    .split('/')
+                    .filter(|part| !part.is_empty() && *part != ".")
+                    .count() as i32
+            })
+            .unwrap_or(0)
+    };
+
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                depth -= 1;
+                if depth < 0 {
+                    return true;
+                }
+            }
+            _ => depth += 1,
+        }
+    }
+
+    false
 }

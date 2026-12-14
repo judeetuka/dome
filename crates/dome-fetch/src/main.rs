@@ -8,7 +8,7 @@
 //! the chamber, which is the dependency this whole arrangement exists to avoid.
 
 mod install;
-mod tar;
+use dome_core::tar;
 
 use std::io::Write;
 

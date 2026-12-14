@@ -13,6 +13,8 @@ path = "src/main.rs"
 # A small HTTP client with a Rust TLS stack, so the resulting binary is static and carries no
 # host library with it.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+# The tar reader is shared with the builder, which merges a base image the same way.
+dome-core = { path = "../dome-core" }
 
 # An installer has to unpack an archive, not a distribution: gzip in Rust, and a tar reader written
 # here because the format is small and the parser is worth owning.

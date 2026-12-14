@@ -88,16 +88,23 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
     let merged = load_merged(&options.recipe).map_err(|error| error.to_string())?;
     let recipe = Recipe::from_toml(&merged).map_err(|error| error.to_string())?;
 
-    // The default base is built here, from our own kernel and userland. A distribution base needs
-    // its root filesystem fetched and verified before it can be merged, and saying so is better than
-    // building something that quietly is not what the recipe asked for.
-    if recipe.base != dome_config::foundation_recipe::Base::Default {
-        return Err(format!(
-            "this recipe asks for the {} base, and merging a distribution root filesystem is not \
-             implemented yet; the default base builds today (dome base list shows what each costs)",
-            recipe.base.as_str()
-        ));
-    }
+    // The default base is built here, from our own kernel and userland. A distribution base is a
+    // userland somebody else built: Alpine's is fetched, checked against the digest Alpine
+    // publishes, and unpacked into the image. The others are named in the catalogue and not wired
+    // in yet - saying which is better than building something that quietly is not what was asked.
+    use dome_config::foundation_recipe::Base;
+
+    let distribution_base = match recipe.base {
+        Base::Default => None,
+        Base::Alpine => Some(crate::alpine::entries(&recipe.arch)?),
+        other => {
+            return Err(format!(
+                "the {} base is listed in dome base list and is not wired in yet; the default base \
+                 and alpine build today",
+                other.as_str()
+            ));
+        }
+    };
     let plan = recipe.plan();
 
     // The managers are implied by the packages: naming a mise backend says the image needs mise.
@@ -165,6 +172,15 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
         .map_err(|error| format!("cannot read the init at {}: {error}", init.display()))?;
 
     let mut image = Initramfs::new();
+
+    // The base first: everything the builder adds after this overrides it, which is what makes
+    // the init, the trust store and the user record ours even in somebody else's userland.
+    if let Some(entries) = distribution_base {
+        for entry in entries {
+            image.add(entry).map_err(|error| error.to_string())?;
+        }
+    }
+
     for directory in ["dev", "proc", "sys", "tmp"] {
         image
             .add(Entry::directory(directory))

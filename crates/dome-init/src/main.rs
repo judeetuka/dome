@@ -53,7 +53,29 @@ fn main() {
             // Replacing pid 1 rather than forking keeps the workload as the reaper, which is
             // what a single-process chamber wants.
             use std::os::unix::process::CommandExt;
-            let error = std::process::Command::new(&path).arg0(&path).exec();
+
+            // A workload inherits the console, which init has to open for it: the kernel gives pid
+            // 1 fds 0, 1 and 2 only when /dev/console exists at that moment, and devtmpfs is
+            // mounted later - by this program. Without this a shell's output goes nowhere, and a
+            // command that fails looks like a command that ran and said nothing.
+            let mut command = std::process::Command::new(&path);
+            command.arg0(&path);
+
+            if let Ok(console) = std::fs::OpenOptions::new().write(true).open("/dev/console") {
+                if let Ok(stdin) = std::fs::OpenOptions::new().read(true).open("/dev/console") {
+                    command.stdin(std::process::Stdio::from(stdin));
+                }
+
+                if let Ok(out) = console.try_clone() {
+                    command.stdout(std::process::Stdio::from(out));
+                }
+
+                if let Ok(err) = console.try_clone() {
+                    command.stderr(std::process::Stdio::from(err));
+                }
+            }
+
+            let error = command.exec();
             say(&format!("cannot execute {path}: {error}"));
             halt(127);
         }

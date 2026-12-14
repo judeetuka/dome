@@ -1,0 +1,23 @@
+# the alpine base: a userland somebody else built, verified and merged
+
+# base = "alpine" in a recipe now builds:
+#   archive: alpine-minirootfs-3.25.0-x86_64.tar.gz, 3,715,252 bytes
+#   digest:  2ca566adec81d9e0002c2a50366c3a139236bfc9b5763165fd02809613bab568
+#            (compared against the .sha256 Alpine publishes beside it, every time it is used -
+#             a cached file is still a file that has to be the right one)
+#   merged:  591 entries into the initramfs, base first so the builder's own files win
+
+# measured in a chamber: the base's busybox sh runs as the workload, writes
+# 'alpine-busybox-ran' through the share into a host directory, lists its applets, and sleeps.
+# The host reads both files. A side effect cannot be a log line from somewhere else.
+
+# the default base is untouched: 71 entries, zero busybox, one musl loader. The Alpine archive is
+# only reachable through Base::Alpine in the builder, and only fetched when a recipe asks.
+
+# four faults, three of them in shared code the base exposed:
+#   1. the digest path used with_extension, turning .tar.gz.sha256 into .tar.sha256
+#   2. the tar reader refused absolute symlink targets - every busybox applet is one
+#   3. it refused any '..' in a target - apk's keys climb and come back, which stays inside
+#   4. the workload inherited no console: the kernel gives pid 1 fds 0/1/2 only if /dev/console
+#      exists at that moment, and devtmpfs is mounted by init itself. A failing shell looked like
+#      a silent success. dome-init now opens the console for what it hands over to.

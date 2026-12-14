@@ -264,7 +264,7 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
     ))
 }
 
-fn fetch(url: &str, destination: &Path) -> Result<(), String> {
+pub(crate) fn fetch(url: &str, destination: &Path) -> Result<(), String> {
     let status = Command::new("curl")
         .args([
             "-fSL",

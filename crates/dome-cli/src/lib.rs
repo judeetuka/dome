@@ -5,6 +5,7 @@ use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use dome_config::Blueprint;
 use dome_host_linux::{HostReport, ProbeRoot};
 
+pub mod alpine;
 pub mod base;
 pub mod chambers;
 pub mod devicetree;
@@ -159,8 +160,7 @@ enum Commands {
         captured_on: String,
     },
 
-    /// Manage kernel profiles
-    /// What userlands an image can start from.
+    /// What userlands an image can start from
     Base {
         #[command(subcommand)]
         action: BaseCommands,

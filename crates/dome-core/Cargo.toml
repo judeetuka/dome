@@ -7,6 +7,8 @@ rust-version.workspace = true
 
 [dependencies]
 thiserror = { workspace = true }
+# A tar archive may be compressed; reading it happens here so three crates share one reader.
+flate2 = "1"
 
 [lints]
 workspace = true
