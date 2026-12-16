@@ -1,0 +1,17 @@
+# GPIO broker (T39) — recovered after a harness crash killed the teammate mid-report
+
+# crates/dome-engine/src/gpio.rs: GpioBroker<B: GpioBackend, C: GpioClock> built from an
+# AperturePolicy; each guest operation resolves the aperture, translates guest line -> host line,
+# enforces declared direction (output cannot be read, input cannot be written, bidirectional both),
+# applies rate_limit_hz to writes with an injectable clock, refuses unknown/duplicate lines.
+# MemoryGpioBackend for tests; no libgpiod FFI (absent here) and no virtio-gpio device yet — the
+# module states both gaps at the top. "GPIO is proxying, not board emulation."
+
+# verified by the Lead after the crash (same tree as the teammate left it):
+#   cargo test -p dome-engine --test gpio_broker -j4  -> 9 passed, 0 failed
+#   cargo clippy -p dome-engine --all-targets -j4 -- -D warnings -> clean
+
+# tests: reading an output-only line refused; writing an input-only line refused; bidirectional
+# reads and writes; rate-limited line refuses a too-fast second write and accepts after the window;
+# direction reports the declaration; undeclared guest line refused; guest->host mapping; duplicate
+# guest line refused at construction; a policy builds a broker with only its gpio lines.
