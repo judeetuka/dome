@@ -518,6 +518,7 @@ name = "dome-config"
 version = "0.1.0"
 dependencies = [
  "dome-core",
+ "dome-device",
  "dome-test-utils",
  "serde",
  "thiserror 2.0.21",
@@ -590,6 +591,7 @@ dependencies = [
 name = "dome-guest-agent"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "thiserror 2.0.21",
 ]
 
@@ -644,6 +646,7 @@ version = "0.1.0"
 dependencies = [
  "dome-core",
  "dome-engine",
+ "dome-guest-agent",
  "dome-net",
  "libc",
  "thiserror 2.0.21",

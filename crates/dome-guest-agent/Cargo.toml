@@ -5,8 +5,16 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
-[lints]
-workspace = true
+[[bin]]
+name = "dome-sentinel"
+path = "src/bin/dome-sentinel.rs"
 
 [dependencies]
+libc = "0.2"
 thiserror = { workspace = true }
+
+# The guest binary needs libc for vsock(7), sync(2) and the FIFREEZE ioctl. The workspace forbids
+# unsafe, so this crate overrides that lint and keeps every unsafe block behind a SAFETY comment;
+# `[lints] workspace = true` cannot be combined with an override (see dome-engine).
+[lints.rust]
+unsafe_code = "warn"

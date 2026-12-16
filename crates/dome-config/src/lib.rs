@@ -8,6 +8,7 @@ use dome_core::{
     FileAperture, FileApertureMode, FoundationName, GpioAperture, GpioDirection, MemorySize,
     PortMap, PortProtocol, ResourceLimits, StorageSize,
 };
+use dome_device::{DeviceAperturePolicy, PciAperture, UsbAperture};
 use serde::{Deserialize, Serialize};
 
 /// Errors raised while turning a `.cell.toml` blueprint into domain types.
@@ -37,15 +38,33 @@ pub enum ConfigError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Blueprint {
     cell: CellSpec,
+    device_apertures: DeviceAperturePolicy,
 }
 
 impl Blueprint {
     pub fn new(cell: CellSpec) -> Self {
-        Self { cell }
+        Self {
+            cell,
+            device_apertures: DeviceAperturePolicy::default(),
+        }
+    }
+
+    /// Attach the DMA-capable (PCI/USB) apertures declared by this blueprint.
+    ///
+    /// They are only honoured when the cell's `device_access` is
+    /// [`DeviceAccess::ExplicitApertures`]; validation rejects the combination otherwise.
+    pub fn with_device_apertures(mut self, device_apertures: DeviceAperturePolicy) -> Self {
+        self.device_apertures = device_apertures;
+        self
     }
 
     pub fn cell(&self) -> &CellSpec {
         &self.cell
+    }
+
+    /// PCI and USB aperture declarations. Empty unless the blueprint names some.
+    pub fn device_apertures(&self) -> &DeviceAperturePolicy {
+        &self.device_apertures
     }
 
     /// Parse a `.cell.toml` blueprint.
@@ -60,7 +79,7 @@ impl Blueprint {
     /// Rendering and parsing share one schema (BlueprintFile), so the two directions
     /// cannot drift apart.
     pub fn to_toml(&self) -> Result<String, ConfigError> {
-        let file = BlueprintFile::from_cell(self.cell());
+        let file = BlueprintFile::from_cell(self.cell(), &self.device_apertures);
         toml::to_string_pretty(&file).map_err(|error| ConfigError::Render(error.to_string()))
     }
 }
@@ -230,13 +249,21 @@ struct AperturesTable {
     files: Vec<FileTable>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     gpio: Vec<GpioTable>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pci: Vec<PciTable>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    usb: Vec<UsbTable>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     device_access: Option<String>,
 }
 
 impl AperturesTable {
     fn is_empty(&self) -> bool {
-        self.files.is_empty() && self.gpio.is_empty() && self.device_access.is_none()
+        self.files.is_empty()
+            && self.gpio.is_empty()
+            && self.pci.is_empty()
+            && self.usb.is_empty()
+            && self.device_access.is_none()
     }
 }
 
@@ -260,8 +287,26 @@ struct GpioTable {
     rate_limit_hz: Option<u16>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PciTable {
+    vendor_id: u16,
+    device_id: u16,
+    iommu_group: u32,
+    vfio_path: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UsbTable {
+    vendor_id: u16,
+    product_id: u16,
+    bus: u8,
+    device: u8,
+}
+
 impl BlueprintFile {
-    fn from_cell(cell: &CellSpec) -> Self {
+    fn from_cell(cell: &CellSpec, device_apertures: &DeviceAperturePolicy) -> Self {
         let limits = cell.limits();
         let apertures = cell.apertures();
 
@@ -314,6 +359,26 @@ impl BlueprintFile {
                         host: gpio.host_line().to_owned(),
                         direction: gpio.direction().as_str().to_owned(),
                         rate_limit_hz: gpio.rate_limit_hz(),
+                    })
+                    .collect(),
+                pci: device_apertures
+                    .pci_devices()
+                    .iter()
+                    .map(|pci| PciTable {
+                        vendor_id: pci.vendor_id(),
+                        device_id: pci.device_id(),
+                        iommu_group: pci.iommu_group(),
+                        vfio_path: pci.vfio_path().to_owned(),
+                    })
+                    .collect(),
+                usb: device_apertures
+                    .usb_devices()
+                    .iter()
+                    .map(|usb| UsbTable {
+                        vendor_id: usb.vendor_id(),
+                        product_id: usb.product_id(),
+                        bus: usb.bus(),
+                        device: usb.device(),
                     })
                     .collect(),
                 device_access: match apertures.device_access() {
@@ -381,11 +446,31 @@ impl BlueprintFile {
             apertures = apertures.with_gpio(aperture);
         }
 
+        let mut device_apertures = DeviceAperturePolicy::new();
+
+        for pci in self.apertures.pci {
+            device_apertures = device_apertures.with_pci(PciAperture::new(
+                pci.vendor_id,
+                pci.device_id,
+                pci.iommu_group,
+                pci.vfio_path,
+            ));
+        }
+
+        for usb in self.apertures.usb {
+            device_apertures = device_apertures.with_usb(UsbAperture::new(
+                usb.vendor_id,
+                usb.product_id,
+                usb.bus,
+                usb.device,
+            ));
+        }
+
         if let Some(access) = self.apertures.device_access {
             apertures = apertures.with_device_access(parse_device_access(&access)?);
         }
 
-        Ok(Blueprint::new(cell.with_apertures(apertures)))
+        Ok(Blueprint::new(cell.with_apertures(apertures)).with_device_apertures(device_apertures))
     }
 }
 
@@ -509,6 +594,18 @@ impl Blueprint {
                     reason: format!("{guest} must be an absolute path"),
                 });
             }
+        }
+
+        // ADR 0002 (F): a DMA-capable aperture is never implicit. Declaring PCI/USB
+        // devices only means anything when the chamber has opted into explicit apertures;
+        // otherwise the model rejects the blueprint rather than silently ignoring it.
+        let device_access = cell.apertures().device_access();
+        if !self.device_apertures.is_empty() && device_access != DeviceAccess::ExplicitApertures {
+            errors.push(ConfigError::InvalidValue {
+                field: "apertures.device_access",
+                reason: "PCI/USB apertures require device_access = explicit_apertures; explicit opt-in required"
+                    .to_owned(),
+            });
         }
 
         if errors.is_empty() {

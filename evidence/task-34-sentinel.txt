@@ -1,0 +1,112 @@
+# T34 - guest-side sentinel binary (dome-sentinel)
+
+# files (all under crates/dome-guest-agent unless noted)
+#   Cargo.toml                  [[bin]] dome-sentinel -> src/bin/dome-sentinel.rs; libc 0.2;
+#                               unsafe_code = "warn" override (needed for vsock/sync/ioctl)
+#   src/lib.rs                  exposes freeze, sentinel and vsock modules
+#   src/bin/dome-sentinel.rs    CLI, transport selection (vsock|stdio), binary entrypoint
+#   src/sentinel.rs             session over Read+Write: announce, heartbeats, request handling
+#   src/freeze.rs               sync(2), /data guard, FIFREEZE ioctl, Filesystems trait
+#   src/vsock.rs                Linux AF_VSOCK connect to host CID 2
+#   tests/sentinel.rs           8 session tests driven by a fake host over a UnixStream pair
+#   tests/sentinel_binary.rs    2 tests of the built binary over stdio
+#   Cargo.lock                  adds the libc dependency edge for dome-guest-agent (shared file)
+#   evidence/task-34-sentinel.txt  this file
+
+# what the binary does
+#   startup: CapabilityAnnounce { protocol_version: 1, capabilities: 0x1, name: "dome-sentinel" }
+#     capabilities is the SentinelContract mask of the capabilities actually implemented:
+#     FilesystemFreeze only. DisplayResize/ClipboardSync/SeamlessWindowMetadata are not
+#     implemented here and are therefore not claimed.
+#   heartbeats: one per interval (default 1000 ms, --interval-ms); seq begins at 1 and rises by
+#     one per heartbeat.
+#   FreezeRequest { id }: sync(2), then FIFREEZE (0xC0045877 = _IOWR('X',119,int)) on an fd opened
+#     inside /data, only when /data is a separate mount from / (so the root filesystem can never
+#     be frozen by accident). Answer FreezeComplete { id, ok, detail } repeats the id.
+#     A missing /data or a /data that is not a separate mount -> ok=true with detail
+#     "/data is not mounted" / "/data is not a separate mount" after the sync. An ioctl failure ->
+#     ok=false with the errno text. No thaw message exists in the protocol, so a frozen /data
+#     stays frozen.
+#   ShutdownRequest { grace_seconds }: sync(2), stop the heartbeat, close the connection, return;
+#     the binary exits 0 immediately. grace_seconds is accepted and reported by the library but
+#     is not slept: it is the host's grace budget and the sentinel has no child processes to stop.
+#   malformed frame (complete frame refused by protocol::decode, e.g. unknown type, or a declared
+#     length above 1 MiB): typed error, no panic; binary prints it on stderr and exits 1.
+#   host EOF between frames -> Outcome::Closed, binary exits 0.
+#   inbound Heartbeat / ResizeRequest / FreezeComplete / CapabilityAnnounce are ignored (resize
+#     was not claimed; answers and announcements are host-directed).
+#   transport: default vsock to CID 2, port 1025 (--vsock-port or env DOME_SENTINEL_VSOCK_PORT);
+#     --transport stdio uses stdin/stdout; --transport vsock connect failure exits 1 with
+#     "cannot connect to the host on vsock (CID 2, port N): <os error>".
+#   stdout is only ever protocol bytes; diagnostics go to stderr.
+
+# verification (HOME=/home/iam, /home/iam/.cargo/bin/cargo)
+#   environment note: the shared cargo cache initially had no workspace crates, so the first
+#   offline cargo run failed during resolution ("no matching package named `age`"). One online
+#   resolution populated the cache; every result below was then run with CARGO_NET_OFFLINE=true.
+
+# $ cargo test -p dome-guest-agent
+#   running 12 tests  (tests/protocol.rs)     test result: ok. 12 passed; 0 failed
+#   running 8 tests   (tests/sentinel.rs)     test result: ok. 8 passed; 0 failed
+#   running 2 tests   (tests/sentinel_binary.rs) test result: ok. 2 passed; 0 failed
+#   running 1 test    (tests/sentinel_contract.rs) test result: ok. 1 passed; 0 failed
+#   total: 23 passed, 0 failed.
+#   session tests (UnixStream pair, fake host):
+#     announce_reports_the_sentinel_name_version_and_capabilities_when_it_starts
+#     heartbeats_rise_by_one_each_interval
+#     a_freeze_request_for_id_7_is_answered_with_complete_for_id_7
+#     a_failed_freeze_is_reported_as_not_ok
+#     a_shutdown_request_ends_the_session_after_syncing
+#     a_closed_host_ends_the_session_cleanly
+#     a_malformed_frame_is_refused_without_panicking
+#     an_oversized_length_is_refused_before_a_payload_is_read
+#   binary tests:
+#     the_binary_speaks_the_protocol_over_stdio_and_exits_after_shutdown
+#     an_unknown_transport_is_rejected_with_a_clear_error
+
+# $ cargo clippy -p dome-guest-agent --all-targets -- -D warnings
+#   exit 0, no warnings.
+# $ cargo fmt -p dome-guest-agent -- --check
+#   exit 0.
+
+# static build:
+# $ cargo build --release --target x86_64-unknown-linux-musl -p dome-guest-agent --bin dome-sentinel
+#   exit 0 (release profile: opt-level 3, lto = fat, strip = true, panic = abort).
+# $ file target/x86_64-unknown-linux-musl/release/dome-sentinel
+#   ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), static-pie linked, BuildID[sha1]=29903af6d87a051eb2fd79522a2d2041745bad74, stripped
+# $ ldd target/x86_64-unknown-linux-musl/release/dome-sentinel
+#   statically linked
+# $ stat -c %s target/x86_64-unknown-linux-musl/release/dome-sentinel
+#   475976   (465K; 2 hard links shown by ls -lh)
+# $ sha256sum target/x86_64-unknown-linux-musl/release/dome-sentinel
+#   aa13aea2ff54267cf461c932719bdf675663f17d76ed4a09ae1ba5b54ff0f1ac
+
+# release binary smoke over stdio (host is Python sending framed messages;
+# --interval-ms 3600000 keeps the transcript to announce + freeze + exit):
+#   announce: type=6 protocol_version=1 capabilities=0x1 name=dome-sentinel
+#   send FreezeRequest { id: 7 } (type 2, 4-byte payload, little-endian)
+#   freeze: type=3 id=7 ok=1 detail='/data is not mounted'
+#   send ShutdownRequest { grace_seconds: 0 } (type 5, 2-byte payload)
+#   exit=0 stderr=''
+
+# $ timeout 5s target/x86_64-unknown-linux-musl/release/dome-sentinel --transport vsock --vsock-port 1025
+#   exit 1; stderr: dome-sentinel: cannot connect to the host on vsock (CID 2, port 1025): Connection reset by peer (os error 104)
+# $ target/x86_64-unknown-linux-musl/release/dome-sentinel --interval-ms 0
+#   exit 1; stderr: dome-sentinel: --interval-ms must be between 1 and 3600000, and 0 is not
+# $ target/x86_64-unknown-linux-musl/release/dome-sentinel --help
+#   exit 0; lists --transport, --vsock-port, --interval-ms, -h/--help
+
+# limits / not exercised here
+#   - /data does not exist on this development host, so the real FIFREEZE ioctl against a
+#     mounted ext4 data disk was NOT exercised. The host smoke shows the guarded path (no /data
+#     -> sync + detail "/data is not mounted", ok=true). The ioctl failure path is covered only
+#     through the injected fake; an actual mounted /data in a chamber is needed to verify the
+#     ioctl end-to-end.
+#   - The vsock success path was not exercised: this host has AF_VSOCK (socket succeeds) but no
+#     host-side listener on CID 2 port 1025, so connect fails with ECONNRESET; the binary's
+#     non-zero exit and message were measured. Real vsock delivery needs the T35 host listener
+#     in a hypervisor environment.
+#   - The kernel's FIFREEZE requires CAP_SYS_ADMIN; a sentinel that is not root in the chamber
+#     will answer ok=false with EPERM.
+#   - The old T34 QA line names `--bin sentinel`; Rev 2 (and this task) fix the binary name at
+#     `dome-sentinel`, so the artifact is target/x86_64-unknown-linux-musl/release/dome-sentinel.

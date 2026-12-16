@@ -1,0 +1,66 @@
+# T35 — host-side sentinel handler
+
+# sentinel.rs: a SentinelHost over any duplex byte stream (generic Read + Write, std only).
+# It reads length-prefixed frames from dome-guest-agent's protocol, checks a declared length
+# against MAX_PAYLOAD before allocating the payload buffer, tracks advisory liveness from
+# Heartbeat (5 s default; injectable clock so tests never sleep), sends FreezeRequest { id }
+# and correlates FreezeComplete by id, and records ResizeRequest and ShutdownRequest as
+# advisory events for the caller.
+#
+# Trust model, documented at the top of sentinel.rs and shared with docs/sentinel.md:
+# sentinel telemetry is useful but not authoritative; a compromised chamber can lie. Nothing
+# received is used for security, resource enforcement, or audit authority.
+#
+# environment: HOME=/home/iam, /home/iam/.cargo/bin/cargo, CARGO_NET_OFFLINE=true for the
+# recorded test/clippy runs. Note: the local cargo cache was missing the workspace dependency
+# set, so one initial build was run online to populate the cache before these offline runs.
+
+# command: cargo test -p dome-supervisor --test sentinel --test sentinel_frames
+running 5 tests
+test a_freeze_request_is_sent_and_matched_to_its_id ... ok
+test a_later_heartbeat_restarts_the_liveness_window ... ok
+test a_freeze_complete_with_another_id_does_not_resolve_the_request ... ok
+test resize_and_shutdown_requests_are_only_advisory_events ... ok
+test a_heartbeat_is_alive_until_the_default_timeout_passes ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+running 4 tests
+test a_truncated_header_is_refused_without_panicking ... ok
+test a_truncated_payload_is_refused_without_panicking ... ok
+test a_length_above_the_limit_is_refused_before_a_payload_is_read ... ok
+test a_malformed_frame_is_refused_without_panicking ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+# command: cargo test -p dome-supervisor
+# all crate tests including the existing suites: passed
+# suite totals: 5 unittests + 6 cgroup + 8 chamber + 1 chamber_record + 7 lifecycle +
+#   8 network + 6 registry + 8 relay + 13 restart + 5 sentinel + 4 sentinel_frames +
+#   0 doc-tests = 71 passed; 0 failed
+
+# command: cargo clippy -p dome-supervisor --all-targets -- -D warnings
+    Finished `dev` profile [optimized + debuginfo] target(s) in 33.73s
+# exit status 0, no warnings
+
+# command: cargo fmt -p dome-supervisor -- --check
+# exit status 0
+
+# what the tests exercise
+#   heartbeat received -> Alive within the 5 s window -> Unhealthy after the window
+#   a later heartbeat restarts the window
+#   FreezeRequest { id: 7 } reaches the fake guest; FreezeComplete { id: 7 } resolves it
+#   FreezeComplete { id: 8 } does not resolve pending id 7
+#   a 6-byte header declaring MAX_PAYLOAD + 1 is refused with PayloadTooLarge while the socket
+#     is held open with no payload (a reader that allocated or waited would hit the 250 ms
+#     read timeout instead)
+#   truncated header, truncated payload, and wrong-size Heartbeat payload return typed errors
+#   resize, shutdown, and capability-announce traffic is advisory only: no heartbeat state,
+#     no freeze result, no granted capability; only the two advisory events are recorded
+
+# what is NOT covered on this host
+#   no virtio-vsock listener or virtio-serial device integration: SentinelHost accepts any
+#     Read + Write stream; binding a transport and connecting the chamber lifecycle/seal
+#     pipeline is left for the transport/integration work (T37)
+#   no chamber lifecycle behaviour was changed
+#   the oversized-length test proves the refusal from the header alone and the check order
+#     in read_frame; it does not instrument the allocator
+#   no logging calls were added (the crate has no logger); events are returned to the caller

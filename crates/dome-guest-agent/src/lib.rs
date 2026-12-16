@@ -29,7 +29,10 @@ impl SentinelContract {
     }
 }
 
+pub mod freeze;
 pub mod protocol;
+pub mod sentinel;
+pub mod vsock;
 
 impl SentinelCapability {
     /// The bit this capability is announced with.

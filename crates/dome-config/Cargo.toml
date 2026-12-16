@@ -10,6 +10,7 @@ thiserror = { workspace = true }
 serde = { workspace = true }
 toml = { workspace = true }
 dome-core = { path = "../dome-core" }
+dome-device = { path = "../dome-device" }
 
 [dev-dependencies]
 dome-test-utils = { path = "../dome-test-utils" }

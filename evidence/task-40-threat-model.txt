@@ -1,0 +1,79 @@
+# T40 — Hardware aperture threat model document
+
+# File
+docs/threat-model/hardware-apertures.md (new; 250 lines)
+docs/threat-model/** and this evidence file are the only changes. No Rust code, manifests,
+fixtures or other docs changed.
+
+# Sections
+12:## The rule
+28:## Assets and adversaries
+59:## Why DMA is the boundary
+77:## PCI passthrough
+115:## USB passthrough
+150:## GPU passthrough
+180:## GPIO
+212:## Mitigations
+232:## Enforcement status and open limits
+
+# Grep checks run (from repository root)
+
+$ grep -n '^## ' docs/threat-model/hardware-apertures.md
+12:## The rule
+28:## Assets and adversaries
+59:## Why DMA is the boundary
+77:## PCI passthrough
+115:## USB passthrough
+150:## GPU passthrough
+180:## GPIO
+212:## Mitigations
+232:## Enforcement status and open limits
+
+$ for term in PCI USB GPU GPIO opt-in; do n=$(grep -ic -- "$term" docs/threat-model/hardware-apertures.md); printf '%s: %s\n' "$term" "$n"; done
+PCI: 26
+USB: 17
+GPU: 16
+GPIO: 16
+opt-in: 13
+
+$ grep -n 'opt-in required' docs/threat-model/hardware-apertures.md
+147:chambers; and explicit opt-in required before either shape runs. On the reference host USB
+208:access; explicit opt-in required for every declared line; and a physical design that does not
+227:| **PCI** | yes | Enforced IOMMU, solo group with working ACS, interrupt remapping, VFIO strict mode | explicit opt-in required | **refused** (`IoMmuUnavailable`) |
+228:| **USB** | yes, via xHCI or USB4/Thunderbolt | Same as PCI, plus an isolated controller or a named device allowlist | explicit opt-in required | **refused** |
+229:| **GPU** | yes | Same as PCI, plus reliable reset/sanitisation and no cross-chamber sharing | explicit opt-in required | **refused** |
+230:| **GPIO** | no, proxied | Line allowlist, direction enforcement, rate limit, hardware protection from wiring faults | explicit opt-in required | not gated on IOMMU; still HIGH RISK |
+
+$ grep -n 'HIGH RISK' docs/threat-model/hardware-apertures.md
+3:Status: **HIGH RISK**. This is the gate every hardware aperture must pass, not evidence that
+8:> **Hardware apertures are HIGH RISK and require explicit opt-in. No hardware aperture is
+188:GPIO is not a DMA aperture and no IOMMU contains it, but it is still HIGH RISK because its
+230:| **GPIO** | no, proxied | Line allowlist, direction enforcement, rate limit, hardware protection from wiring faults | explicit opt-in required | not gated on IOMMU; still HIGH RISK |
+
+# Link targets checked
+$ for target in docs/adr/0002-isolation-model.md docs/device-set.md docs/sentinel.md .rules/apertures.md; do test -f "$target" && echo "ok: $target"; done
+ok: docs/adr/0002-isolation-model.md
+ok: docs/device-set.md
+ok: docs/sentinel.md
+ok: .rules/apertures.md
+
+# What the document covers
+- Explicit stance: hardware apertures are HIGH RISK, require explicit opt-in, and no
+  hardware aperture is claimed safe.
+- Adversaries: compromised chamber, attacker with physical access, and both together.
+- PCI passthrough: IOMMU isolation, DMA attacks, ACS limitations, IOMMU groups, VFIO
+  strict mode.
+- USB passthrough: device firmware attacks, xHCI, DMA via USB4/Thunderbolt.
+- GPU passthrough: GPU memory isolation, render exploit surface, reset/persistence.
+- GPIO: electrical attacks, short circuits, voltage injection; proxying, not board emulation.
+- Mitigations per family plus the opt-in / rate-limit / reset controls.
+- Reference host honesty: ADR 0002 records zero exposed IOMMU groups, so PCI, USB and GPU
+  passthrough are refused there; the Linux engine returns EngineError::IoMmuUnavailable.
+
+# Limits of this evidence
+- Documentation-only task: no cargo test or clippy run; no Rust crate was touched.
+- The zero-IOMMU-group host fact is cited from docs/adr/0002-isolation-model.md; no new
+  /dev/kvm, /sys/kernel/iommu_groups or doctor command was run for this evidence file.
+- The document records that the current launch check is host-level IOMMU enforcement only;
+  per-device group/ACS/interrupt-remapping/VFIO checks and the GPIO broker are still gates
+  for the implementation tasks.

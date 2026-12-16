@@ -6,6 +6,7 @@ pub mod network;
 pub mod registry;
 pub mod relay;
 pub mod restart;
+pub mod sentinel;
 pub mod state;
 pub mod user_net;
 

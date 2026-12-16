@@ -1,5 +1,17 @@
 use dome_core::DisplayMode;
 
+mod backend;
+mod error;
+mod framebuffer;
+mod input;
+mod rfb;
+
+pub use backend::DisplayBackend;
+pub use error::DisplayError;
+pub use framebuffer::{Framebuffer, Rgb, SharedFramebuffer};
+pub use input::{InputEvent, InputSink, KeyEvent, PointerEvent};
+pub use rfb::RfbServer;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisplayAperture {
     mode: DisplayMode,

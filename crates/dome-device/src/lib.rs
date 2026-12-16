@@ -72,3 +72,141 @@ impl DeviceCandidate {
         self.readiness
     }
 }
+
+/// A PCI device a chamber may be granted.
+///
+/// Declaring one is not permission to use it: ADR 0002 (F) refuses DMA-capable
+/// apertures unless the host enforces an IOMMU, and the blueprint must opt in
+/// explicitly (`device_access = explicit_apertures`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PciAperture {
+    vendor_id: u16,
+    device_id: u16,
+    iommu_group: u32,
+    vfio_path: String,
+}
+
+impl PciAperture {
+    pub fn new(
+        vendor_id: u16,
+        device_id: u16,
+        iommu_group: u32,
+        vfio_path: impl Into<String>,
+    ) -> Self {
+        Self {
+            vendor_id,
+            device_id,
+            iommu_group,
+            vfio_path: vfio_path.into(),
+        }
+    }
+
+    pub fn vendor_id(&self) -> u16 {
+        self.vendor_id
+    }
+
+    pub fn device_id(&self) -> u16 {
+        self.device_id
+    }
+
+    pub fn iommu_group(&self) -> u32 {
+        self.iommu_group
+    }
+
+    pub fn vfio_path(&self) -> &str {
+        &self.vfio_path
+    }
+}
+
+/// A USB device a chamber may be granted, identified by its host bus address.
+///
+/// Like [`PciAperture`], this is only a declaration: it requires explicit opt-in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsbAperture {
+    vendor_id: u16,
+    product_id: u16,
+    bus: u8,
+    device: u8,
+}
+
+impl UsbAperture {
+    pub fn new(vendor_id: u16, product_id: u16, bus: u8, device: u8) -> Self {
+        Self {
+            vendor_id,
+            product_id,
+            bus,
+            device,
+        }
+    }
+
+    pub fn vendor_id(&self) -> u16 {
+        self.vendor_id
+    }
+
+    pub fn product_id(&self) -> u16 {
+        self.product_id
+    }
+
+    /// Host USB bus number (`busnum` in sysfs).
+    pub fn bus(&self) -> u8 {
+        self.bus
+    }
+
+    /// Host USB device address on that bus (`devnum` in sysfs).
+    pub fn device(&self) -> u8 {
+        self.device
+    }
+}
+
+/// The DMA-capable apertures declared for a chamber.
+///
+/// A policy always requires explicit opt-in: a device that can DMA over chamber
+/// memory is never enabled by merely listing it in a blueprint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceAperturePolicy {
+    pci_devices: Vec<PciAperture>,
+    usb_devices: Vec<UsbAperture>,
+    require_explicit_opt_in: bool,
+}
+
+impl DeviceAperturePolicy {
+    pub fn new() -> Self {
+        Self {
+            pci_devices: Vec::new(),
+            usb_devices: Vec::new(),
+            require_explicit_opt_in: true,
+        }
+    }
+
+    pub fn with_pci(mut self, aperture: PciAperture) -> Self {
+        self.pci_devices.push(aperture);
+        self
+    }
+
+    pub fn with_usb(mut self, aperture: UsbAperture) -> Self {
+        self.usb_devices.push(aperture);
+        self
+    }
+
+    pub fn pci_devices(&self) -> &[PciAperture] {
+        &self.pci_devices
+    }
+
+    pub fn usb_devices(&self) -> &[UsbAperture] {
+        &self.usb_devices
+    }
+
+    pub fn require_explicit_opt_in(&self) -> bool {
+        self.require_explicit_opt_in
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pci_devices.is_empty() && self.usb_devices.is_empty()
+    }
+}
+
+impl Default for DeviceAperturePolicy {
+    fn default() -> Self {
+        Self::new()
+    }
+}

@@ -1,0 +1,98 @@
+# the VNC display server: RFB 3.8 over a shared-memory framebuffer, loopback only
+
+# crates/dome-display/** only. Framebuffer is fixed width x height, four bytes per pixel in
+# row-major order: blue, green, red, unused - the little-endian 0x00RRGGBB value. That is the
+# format ServerInit advertises, so the common Raw update sends the framebuffer bytes unchanged.
+# SharedFramebuffer wraps Arc<Mutex<Framebuffer>> so a producer (T36b's virtio-gpu, or a test)
+# and every connection share one frame. DisplayBackend is the extensibility trait:
+# mode(), start(framebuffer, input), local_addr(), stop(); RfbServer implements it. SPICE and
+# Wayland are not implemented. The existing DisplayAperture API and test are untouched.
+
+# RFB wire, asserted byte for byte over real 127.0.0.1 TCP in tests/rfb_server.rs:
+#   server -> "RFB 003.008\n"; client -> "RFB 003.008\n" (3.3/3.7 are closed)
+#   security types [1, 1] (one type: None); client selects 1; SecurityResult u32 0
+#   ClientInit shared flag (consumed; this server always serves shared connections)
+#   ServerInit: width u16, height u16, 32bpp depth 24 little-endian true-colour, max
+#     255/255/255, shifts red 16 green 8 blue 0 (16-byte PIXEL_FORMAT), name "Dome"
+#   SetPixelFormat: 32bpp true-colour, 8-bit channels, non-overlapping shifts, either
+#     endianness; channels are repacked. Any other requested format closes the connection.
+#   SetEncodings: consumed; Raw (0) is the only encoding ever sent (other ids are ignored)
+#   FramebufferUpdateRequest: one Raw rectangle covering the whole framebuffer; incremental
+#     and the requested rectangle are consumed but not honoured
+#   KeyEvent -> InputEvent::Key { pressed, keysym } (raw X11 keysym)
+#   PointerEvent -> InputEvent::Pointer { button_mask, x, y } (raw RFB mask and coordinates)
+#   listener is always 127.0.0.1; port configurable; port 0 binds an ephemeral port and
+#     local_addr() reports the actual one
+
+# tests (14 total: 7 unit, 1 existing aperture, 6 TCP integration, no external VNC client):
+#   handshake bytes + ServerInit fields + loopback ephemeral listener
+#   raw FramebufferUpdate pixel bytes equal the framebuffer
+#   a second request reflects a pixel mutation through SharedFramebuffer
+#   SetPixelFormat repacks RGBX little-endian and big-endian frames
+#   SetEncodings with zlib/tight/raw still answers Raw
+#   KeyEvent press/release and PointerEvent reach the InputSink
+#   DisplayBackend trait start/mode/local_addr/stop, second start refused, configured port
+#   stop closes the live connection and listener; second stop is harmless
+#   framebuffer dimension/memory guards, BGRX layout, out-of-bounds, poisoned lock
+#   pixel format wire round-trip, validation refusals, endianness encoding
+
+# command:
+$ HOME=/home/iam CARGO_NET_OFFLINE=true /home/iam/.cargo/bin/cargo test -p dome-display
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/build/dome-display/a7a27c2b9fdc7b80/out/dome_display-a7a27c2b9fdc7b80)
+
+running 7 tests
+test framebuffer::tests::constructor_rejects_bad_dimensions ... ok
+test framebuffer::tests::fill_and_mutable_bytes_cover_every_pixel ... ok
+test rfb::tests::client_pixel_format_validation_accepts_only_supported_formats ... ok
+test rfb::tests::pixel_format_encoding_matches_server_layout_and_endianness ... ok
+test rfb::tests::server_pixel_format_is_32bpp_little_endian_rgbx ... ok
+test framebuffer::tests::pixels_are_bgrx_and_out_of_bounds_is_refused ... ok
+test framebuffer::tests::clones_share_one_framebuffer_and_poison_is_reported ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/display_aperture.rs (target/debug/build/dome-display/16841b3a043c8fc7/out/display_aperture-16841b3a043c8fc7)
+
+running 1 test
+test vnc_display_aperture_binds_localhost ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/rfb_server.rs (target/debug/build/dome-display/6f7c4e213508b840/out/rfb_server-6f7c4e213508b840)
+
+running 6 tests
+test display_backend_trait_serves_a_configured_loopback_port ... ok
+test stop_closes_listener_and_live_connection ... ok
+test set_encodings_other_than_raw_are_accepted_and_ignored ... ok
+test rfb_38_handshake_raw_update_and_input_events ... ok
+test framebuffer_update_reads_the_shared_pixels_each_time ... ok
+test set_pixel_format_reorders_channels_and_byte_order ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+   Doc-tests dome_display
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+# command:
+$ HOME=/home/iam CARGO_NET_OFFLINE=true /home/iam/.cargo/bin/cargo clippy -p dome-display --all-targets -- -D warnings
+    Finished `dev` profile [optimized + debuginfo] target(s) in 0.19s
+
+# checked against an installed reference server's wire output (TigerVNC 1.16.2 Xvnc): its
+# ServerInit has the same 16-byte PIXEL_FORMAT after width/height and its None handshake is
+# the same [1,1] + SecurityResult 0, so ServerInit's fixed prefix is 24 bytes then the name.
+# No external VNC client was pointed at this server; all tests speak RFB over TcpStream.
+
+# not done / limits, so the next task knows what it inherits:
+#   - only RFB 3.8; 3.3 and 3.7 close; no VncAuth/TLS, only security type None
+#   - Raw only; every update sends the full frame and ignores incremental/rectangle hints
+#   - live resize is not implemented (DesktopSize pseudo-encoding would be needed); the
+#     framebuffer's width and height are fixed at construction
+#   - the ClientInit shared flag is accepted and ignored: multiple viewers are served, an
+#     exclusive request does not disconnect other viewers
+#   - other client messages (e.g. ClientCutText) close the connection
+#   - no virtio-gpu device (T36b), no dome-cli --display/--vnc-port wiring, no SPICE/Wayland
+#   - framebuffer storage is bounded at 256 MiB so bad dimensions error instead of aborting
