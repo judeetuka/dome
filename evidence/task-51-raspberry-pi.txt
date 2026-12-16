@@ -19,3 +19,11 @@
 
 # to finish: free space/quota for the ~3.5 GiB rootfs (or run ./build.sh on a host with room), then
 #   boot the produced arm64 foundation. No board emulation is claimed.
+
+# UPDATE (Lead, 2026-12-16 19:08): the build succeeded when the work dir was moved off the quota'd home fs.
+#   RPI_OS_IMAGE=/run/media/iam/tR/vm/rpi/raspios_arm64_lite.img (sha256 90b89654... verified)
+#   OUT=/run/media/iam/tR/dome-rpi-out sh foundations/raspberry-pi/build.sh
+#   -> built /run/media/iam/tR/dome-rpi-out/foundation: vmlinuz 7,710,728 B, initramfs.cpio.gz 1561056439 B,
+#      foundation.toml (static_linking=false); vcgencmd kept, raspistill stubbed; total reported 1,532,016 KiB.
+#   NOT booted: host had ~1 GB RAM available; the 1.5 GiB initramfs needs multi-GB guest RAM.
+#   test raspberry_pi_recipe.rs updated to assert the Built/Not booted status; rerun 3 passed.

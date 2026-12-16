@@ -54,5 +54,6 @@ fn the_readme_says_no_board_emulation_and_gpio_is_proxied() {
     assert!(readme.contains("No full board emulation"));
     assert!(readme.contains("GPIO"));
     assert!(readme.to_lowercase().contains("proxying") || readme.contains("broker"));
-    assert!(readme.contains("has not been built"), "the status must stay honest");
+    assert!(readme.contains("Built"), "the status must record the measured build");
+    assert!(readme.contains("Not booted here"), "the status must stay honest about the boot gap");
 }

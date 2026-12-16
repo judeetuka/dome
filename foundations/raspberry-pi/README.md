@@ -34,14 +34,19 @@ Output: `${OUT:-./output}/foundation/{vmlinuz,initramfs.cpio.gz,foundation.toml}
 
 ## Status (measured)
 
-- Pinned image downloaded and verified: sha256 `2e140981...` matched.
-- A `guestfish` extraction of `/dev/sda2` from the image was attempted on 2026-12-16 and failed
-  while unpacking firmware into the working rootfs: `tar: Cannot write: Disk quota exceeded`.
-  That is a host quota limit, not a script failure - **the Pi foundation has not been built or
-  booted here**. Free host quota (or run on a machine with room for the ~3.5 GiB rootfs) and
-  rerun `./build.sh`. The script verifies the image digest and aarch64 init/kernel ELF before
-  packing, and refuses a mismatched checksum.
-
+- Pinned image pressed into service (the already-decompressed `raspios_arm64_lite.img` from the pivm
+  VM dir, sha256 `90b89654...` verified by the script; the pinned 2026-12-16 `.img.xz` was also
+  downloaded and verified earlier: sha256 `2e140981...`).
+- **Built** on 2026-12-16 with the work directory on `/run/media/iam/tR` (the first attempt under
+  `~` failed unpacking firmware with `Disk quota exceeded` - a host quota, not the script):
+  `/run/media/iam/tR/dome-rpi-out/foundation` with `vmlinuz` (7,710,728 B), `initramfs.cpio.gz`
+  (1561056439 B; the full Raspberry Pi OS Lite userland, gzip -1), `foundation.toml`
+  (`static_linking=false`, userland dynamically linked). vcgencmd kept from the image, raspistill
+  stubbed, `/etc/dome/raspberry-pi` says `board_emulation=none gpio=brokered`.
+- **Not booted here**: the initramfs is 1.5 GiB and needs multi-GB guest RAM; this host had ~1 GB
+  available when the build finished. Boot it on a host with room (e.g. qemu-system-aarch64 -m 4096
+  with the dome-minimal-arm64 kernel and the foundation's initramfs).
+- A pure `qemu` boot test is therefore an explicit gap, not a claimed pass.
 ## What was exercised
 
 - `sh -n build.sh` parses; checksum mismatch is refused (tested with a temp file);
