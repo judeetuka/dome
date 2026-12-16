@@ -1,0 +1,83 @@
+# T55 — performance benchmarks
+
+date: Wed Dec 16 19:20:05 UTC 2026
+repo: /home/iam/devcode/projects/playground/dome
+environment: HOME=/home/iam CARGO_NET_OFFLINE=true; cargo/rustc 1.100.1; dev profile (opt-level 1)
+host: Linux 7.3.8-zen1-1-zen x86_64; Intel(R) Core(TM) Ultra 7 255U, 14 logical CPUs; 15404 MiB RAM
+loadavg before: 4.05 9.35 12.29 11/1305 3647863
+loadavg after:  5.44 9.47 12.30 5/1288 3648623
+
+# harness (new, no new dependencies, crates/dome-cli/Cargo.toml untouched):
+#   crates/dome-cli/examples/bench/main.rs    (entry, image + seal benchmarks)
+#   crates/dome-cli/examples/bench/boot.rs    (minimal KVM boot + host VmHWM)
+#   crates/dome-cli/examples/bench/support.rs (fixtures, timing, host facts)
+#   docs/benchmarks.md                        (recorded baseline + limits)
+#
+# Build check (initial build was -j1 to respect the memory-tight host; final run -j2):
+#   cargo build -q -p dome-cli --example bench -j1  -> exit 0, no warnings
+#   rustfmt --check --edition 2024 crates/dome-cli/examples/bench/{main,boot,support}.rs -> exit 0
+#
+# Earlier runs while host loadavg was ~19 gave much wider medians; this is the quiet run.
+
+# prerequisites checked:
+crw-rw-rw- 1 root kvm  10, 232 Dec 16 20:20 /dev/kvm
+-rw-r--r-- 1 iam  iam 11330560 Dec  6 01:20 /home/iam/.local/share/dome/kernels/dome-minimal/vmlinuz
+-rwxr-xr-x 2 iam  iam   520888 Dec 16 16:22 target/x86_64-unknown-linux-musl/release/dome-init
+               total        used        free      shared  buff/cache   available
+Mem:           15404       11656        1976        2000        4106        3748
+14
+
+# command:
+$ HOME=/home/iam CARGO_NET_OFFLINE=true cargo run -q -p dome-cli --example bench -j2
+# exit=0 wall=11.7s stderr=<empty>
+
+# output:
+dome T55 benchmarks — dependency-free harness; numbers are not a CI gate
+host: linux x86_64, Intel(R) Core(TM) Ultra 7 255U, 14 logical CPUs, kernel 7.3.8-zen1-1-zen
+when: unix 1797448805 (UTC); loadavg: 4.05 9.35 12.29
+scratch: /tmp/dome-bench-3647864-1797448805812696766
+[boot] minimal KVM chamber: dome-minimal kernel + static dome-init, 128 MiB guest RAM, 3 runs
+  first run: guest kernel timestamp at ready 1315.9 ms; launch call returned after 3058.7 ms at the timeout
+  dome-init ready: 1344.6 ms median (range 1315.9..1357.7 ms), guest kernel printk timestamp; 3 boots
+  note: the guest timestamp starts at kernel entry and excludes host engine setup before vCPU entry.
+        The minimal image has no shell, and the idle guest does not exit, so each boot ends at the 3 s timeout.
+[memory] host process VmHWM 5.8 MiB -> 84.9 MiB: +79.0 MiB peak during the 128 MiB guest boot
+         VmHWM is the harness process high-water mark (kernel/initramfs read, KVM, touched guest RAM, harness);
+         LinuxEngine/BootOutcome exposes no per-chamber memory report, and untouched guest pages are not resident.
+[image] .dome container, 4 MiB payload, 5 timed runs after one warm-up
+        write = container build + fs::write; read = fs::read + signature verify + decrypt
+  suite 1 (Ed25519) write: 111.7 MiB/s median, 113.6 MiB/s best (median 35.8 ms, range 35.2..38.0 ms)
+  suite 1 (Ed25519) read:  173.7 MiB/s median, 178.9 MiB/s best (median 23.0 ms, range 22.4..23.3 ms)
+  suite 2 (Ed25519 + ML-DSA-65) write: 70.2 MiB/s median, 74.7 MiB/s best (median 56.9 ms, range 53.6..58.7 ms)
+  suite 2 (Ed25519 + ML-DSA-65) read:  91.2 MiB/s median, 97.3 MiB/s best (median 43.8 ms, range 41.1..48.8 ms)
+[seal] suite-2 seal of a synthetic artifact: 4 MiB memory + metadata (4194444 bytes); 5 timed runs after one warm-up
+       write_seal builds and signs the container; read_seal verifies and opens it
+  write_seal: 66.9 MiB/s median, 67.8 MiB/s best (median 59.8 ms, range 59.0..370.2 ms)
+  read_seal:  99.0 MiB/s median, 100.6 MiB/s best (median 40.4 ms, range 39.8..58.0 ms)
+done: see docs/benchmarks.md for the recorded run and its limits
+
+# notes / limits:
+# - Shared host: loadavg before 4.05 9.35 12.29 11/1305 3647863, after 5.44 9.47 12.30 5/1288 3648623.
+#   One seal-write sample was an outlier (370.2 ms); medians are otherwise tight. Not a CI gate.
+# - boot: dome-minimal kernel + static target/x86_64-unknown-linux-musl/release/dome-init,
+#   128 MiB guest, 3 boots. The measured number is the guest kernel printk timestamp when
+#   dome-init reports 'nothing to run, staying alive'. It excludes host engine setup before
+#   vCPU entry. The minimal image has no shell, so this stands in for 'guest shell prompt'.
+#   The idle guest does not exit (poweroff reports 'Power off not available: System halted
+#   instead'), so each launch call ends at the 3 s watchdog timeout; the guest timestamp is
+#   the boot time, not the timeout.
+# - memory: /proc/self/status VmHWM of the benchmark process before/after the three boots:
+#   5.8 MiB -> 84.9 MiB = +79.0 MiB peak for a configured 128 MiB guest. LinuxEngine and
+#   BootOutcome expose no per-chamber memory report; untouched guest pages stay non-resident.
+# - image: 4 MiB payload, 5 timed runs after one warm-up; write = container build (suite 1
+#   write_container / suite 2 write_container_suite2) + fs::write; read = fs::read +
+#   signature verification + decryption. MiB/s over plaintext payload.
+# - seal: synthetic Seal with 4 MiB memory section + metadata (4,194,444 bytes), suite 2
+#   write_seal (Ed25519 + ML-DSA-65, host tier UNPROTECTED) and read_seal; 5 timed runs.
+#   Not a live chamber capture; hybrid key wrapping is not exercised by write_seal.
+# - scratch files were written only under std::env::temp_dir() (dome-bench-<pid>-<nanos>)
+#   and removed on exit by Drop.
+# - not measured: sealed-disk hybrid key wrap, release-profile build, cold disk I/O,
+#   multi-threaded runs, boot with a shell. No KVM boot on non-Linux or without /dev/kvm;
+#   explicit 'skipped:' lines are printed in those cases.
+# - full workspace tests/clippy were not run (memory-tight host; out of T55 scope).

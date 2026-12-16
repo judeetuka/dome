@@ -1,0 +1,190 @@
+# T82 — post-quantum library decision record
+
+date: Wed Dec 16 06:51:32 PM UTC 2026
+decision: docs/adr/0008-pq-library-decision.md
+ADR 0003 already satisfies T82? NO — it fixes posture and container suite 2
+primitives (aws-lc-rs) but records neither the sealed-disk library choice
+(ml-kem 0.3.7 + x25519-dalek 2.0.1) nor the alternatives considered.
+PLAN.md has no section 82 in this revision; followed the task brief.
+
+# --- versions in Cargo.lock ---
+$ grep -n -A13 'name = "ml-kem"' Cargo.lock
+1225:name = "ml-kem"
+1226-version = "0.3.7"
+1227-source = "registry+https://github.com/rust-lang/crates.io-index"
+1228-checksum = "db23cb70644d33429056b818d723b97a1c4f830086d8240a6650c6e87331f7f1"
+1229-dependencies = [
+1230- "hybrid-array",
+1231- "kem",
+1232- "module-lattice",
+1233- "pkcs8",
+1234- "rand_core 0.10.1",
+1235- "sha3",
+1236- "shake",
+1237-]
+1238-
+$ grep -n -A10 'name = "x25519-dalek"' Cargo.lock
+2206:name = "x25519-dalek"
+2207-version = "2.0.1"
+2208-source = "registry+https://github.com/rust-lang/crates.io-index"
+2209-checksum = "c7e468321c81fb07fa7f4c636c3972b9100f0346e5b6a9f2bd0603a52f7ed277"
+2210-dependencies = [
+2211- "curve25519-dalek",
+2212- "rand_core 0.6.4",
+2213- "serde",
+2214- "zeroize",
+2215-]
+2216-
+$ grep -n -A8 'name = "aws-lc-rs"' Cargo.lock
+130:name = "aws-lc-rs"
+131-version = "1.19.0"
+132-source = "registry+https://github.com/rust-lang/crates.io-index"
+133-checksum = "048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53"
+134-dependencies = [
+135- "aws-lc-sys",
+136- "untrusted 0.7.1",
+137- "zeroize",
+138-]
+$ grep -n -A8 'name = "chacha20poly1305"' Cargo.lock
+252:name = "chacha20poly1305"
+253-version = "0.10.1"
+254-source = "registry+https://github.com/rust-lang/crates.io-index"
+255-checksum = "10cd79432192d1c0f4e1a0fef9527696cc039165d729fb41b3f4f4f354c2dc35"
+256-dependencies = [
+257- "aead",
+258- "chacha20",
+259- "cipher",
+260- "poly1305",
+$ grep -n -A8 'name = "hkdf"' Cargo.lock
+923:name = "hkdf"
+924-version = "0.12.4"
+925-source = "registry+https://github.com/rust-lang/crates.io-index"
+926-checksum = "7b5f8eb2ad728638ea2c7d47a21db23b7b58a72ed6a38256b8a1849f15fbbdf7"
+927-dependencies = [
+928- "hmac",
+929-]
+930-
+931-[[package]]
+
+# --- which crate uses what ---
+$ grep -nE 'ml-kem|x25519-dalek|chacha20poly1305|hkdf|sha2' crates/dome-engine/Cargo.toml
+11:chacha20poly1305 = "0.10"
+12:hkdf = "0.12"
+13:sha2 = "0.10"
+14:x25519-dalek = { version = "2", features = ["static_secrets"] }
+18:ml-kem = { version = "0.3", features = ["getrandom"] }
+$ HOME=/home/iam CARGO_NET_OFFLINE=true cargo tree -p dome-engine --offline --depth 1 -e normal
+dome-engine v0.1.0 (/home/iam/devcode/projects/playground/dome/crates/dome-engine)
+├── chacha20poly1305 v0.10.1
+├── dome-core v0.1.0 (/home/iam/devcode/projects/playground/dome/crates/dome-core)
+├── hkdf v0.12.4
+├── kvm-bindings v0.14.2
+├── kvm-ioctls v0.25.1
+├── landlock v0.4.8
+├── libc v0.2.191
+├── linux-loader v0.14.0
+├── ml-kem v0.3.7
+├── rand v0.8.8
+├── seccompiler v0.5.0
+├── sha2 v0.10.9
+├── thiserror v2.0.21
+├── vm-memory v0.18.0
+├── vmm-sys-util v0.15.0
+└── x25519-dalek v2.0.1
+$ HOME=/home/iam CARGO_NET_OFFLINE=true cargo tree -p dome-crypto --offline --depth 1 -e normal
+dome-crypto v0.1.0 (/home/iam/devcode/projects/playground/dome/crates/dome-crypto)
+├── age v0.11.5
+├── aws-lc-rs v1.19.0
+├── secrecy v0.10.3
+└── thiserror v2.0.21
+
+# --- measured/correctness evidence already in the tree ---
+$ grep -nHiE 'pq|hybrid|ml-kem|ml_kem|mlkem|x25519' evidence/*.txt | head -40
+evidence/task-54-docs.txt:13:   still wrap file keys with age X25519 while the hybrid suite-2 wrap is only implemented/tested.
+evidence/task-54-docs.txt:111:  terms: ml-kem=true x25519=true aws-lc-rs=true age=true compress=false at rest=false runtime=false portab=true migration=false protected=true
+evidence/task-54-docs.txt:113:  terms: ml-kem=true x25519=true aws-lc-rs=true age=true compress=true at rest=true runtime=true portab=true migration=true protected=true
+evidence/task-54-docs.txt:117:  wrapped with X25519+ML-KEM-768: `dome release`/`dome export` call `wrap_file_key` (age X25519).
+evidence/task-54-docs.txt:118:  The hybrid primitive exists in dome-crypto::pq and is tested, but grep shows no non-test
+evidence/task-54-docs.txt:129:requirements instead: every primitive and source crate (ml-kem, x25519-dalek, aws-lc-rs, age
+evidence/task-58-changelog.txt:60:- Suite-2 hybrid key wrapping (suite2_wrap) has no non-test caller; the CLI wraps release/
+evidence/task-58-changelog.txt:61:  export file keys with age X25519 (wrap_file_key). The changelog states this in M2 and in
+evidence/task-63-devices.txt:14:test a_wrapped_key_round_trips_through_the_hybrid ... ok
+evidence/task-68-pq-suite2.txt:4:pq_suite (dome-crypto): 9 passed
+evidence/task-68-pq-suite2.txt:5:  a_wrapped_key_round_trips_through_the_hybrid
+evidence/task-81-post-quantum.txt:1:# the disk is sealed with both halves of a hybrid exchange
+evidence/task-81-post-quantum.txt:3:# suite 2 = X25519 + ML-KEM-768, then ChaCha20-Poly1305 for the key wrap and for every unit.
+evidence/task-81-post-quantum.txt:18:# one fault found by running it: the launcher read 512 bytes of header, but a hybrid header carries
+evidence/task-81-post-quantum.txt:19:# a 1088-byte ML-KEM ciphertext, so the header was truncated ('shorter than its post-quantum
+evidence/task-81-post-quantum.txt:22:# the crate: ml-kem 0.3.7, 53 KiB, 21 million downloads, from the RustCrypto family that already
+evidence/task-81-sealed-disk.txt:15:# the key wrap: an ephemeral X25519 exchange with the recipient's public key, HKDF-SHA256 over the
+evidence/task-81-sealed-disk.txt:20:# suite 1 = X25519 + ChaCha20-Poly1305. Suite 2 will be the hybrid X25519 + ML-KEM (FIPS 203)
+evidence/task-81-sealed-disk.txt:21:# wrap; it needs the ml-kem crate, which is NOT in this workspace's lock file, so it is one small
+$ grep -nHiE 'seal|sealed' evidence/task-26-seal.txt evidence/task-27-export.txt evidence/task-37-m6-tests.txt evidence/task-81-*.txt | head -30
+evidence/task-26-seal.txt:1:# T26 — chamber seal (state capture + format); CLI owed
+evidence/task-26-seal.txt:4:seal format:
+evidence/task-26-seal.txt:5:  a_seal_round_trips_through_encryption_and_both_signatures ... ok
+evidence/task-26-seal.txt:6:  guest_memory_travels_in_the_seal ... ok
+evidence/task-26-seal.txt:7:  tampering_with_a_seal_breaks_its_signature ... ok
+evidence/task-26-seal.txt:8:  a_seal_needs_the_right_key ... ok
+evidence/task-27-export.txt:5:test a_seal_travels_inside_an_export_unchanged ... ok
+evidence/task-37-m6-tests.txt:32:test a_sentinel_freeze_reaches_a_sealed_artifact ... ok
+evidence/task-37-m6-tests.txt:48:#   - a_sentinel_freeze_reaches_a_sealed_artifact: asks the real guest for a freeze, records its
+evidence/task-37-m6-tests.txt:49:#     detail in a seal, creates it with dome_image::seal::write_seal (suite 2, Ed25519 + ML-DSA),
+evidence/task-37-m6-tests.txt:50:#     reads it back with read_seal, and asserts the freeze answer, chamber section, protection
+evidence/task-37-m6-tests.txt:96:#   - The seal test seals a small state bundle carrying the guest's freeze answer; it is not a full
+evidence/task-81-post-quantum.txt:1:# the disk is sealed with both halves of a hybrid exchange
+evidence/task-81-post-quantum.txt:12:#   a header round-trips, and a file that is not a sealed disk is refused
+evidence/task-81-post-quantum.txt:15:# in a chamber, measured: the build seals a 32 MiB image, the chamber mounts it and writes, and the
+evidence/task-81-sealed-disk.txt:11:# the shape: a 4 KiB header, then the disk in 4 KiB units, each sealed with ChaCha20-Poly1305
+evidence/task-81-sealed-disk.txt:16:# shared secret and a per-image salt, then the data key sealed under that. The work to break it is
+evidence/task-81-sealed-disk.txt:26:# not read its unit back to re-encrypt it. A sealed image is therefore formatted once - every unit
+evidence/task-81-sealed-in-chamber.txt:1:# a sealed disk in a chamber, measured
+evidence/task-81-sealed-in-chamber.txt:3:# build:    disk:      .../foundation/disk.sealed (32 MiB)
+evidence/task-81-sealed-in-chamber.txt:4:#           sealed:    .../foundation/disk.sealed (suite 1)
+evidence/task-81-sealed-in-chamber.txt:9:# so the chain works: mke2fs formats a plaintext image, the builder copies it through the sealed
+evidence/task-81-sealed-in-chamber.txt:16:#   sealed_to = "disk.key"    # the key file the disk is sealed to
+evidence/task-81-sealed-in-chamber.txt:20:#   - the sealed file was sized like the plaintext, but every 4 KiB unit spends 16 bytes on its
+evidence/task-81-sealed-in-chamber.txt:21:#     authentication tag, so sealing lost the tail of the image ('cannot seal ... at 33357824')
+evidence/task-81-sealed-in-chamber.txt:22:#   - the plaintext image has to be removed by the seal step, or a build leaves behind exactly the
+
+# --- alternatives: absent from the lock and cache ---
+$ grep -niE 'libcrux|pqcrypto' Cargo.lock || echo '(no libcrux or pqcrypto entries in Cargo.lock)'
+(no libcrux or pqcrypto entries in Cargo.lock)
+$ ls ~/.cargo/registry/cache/*/ | grep -E '^(ml-kem|x25519-dalek|aws-lc-rs|libcrux|pqcrypto)' || true
+aws-lc-rs-1.19.0.crate
+ml-kem-0.3.7.crate
+x25519-dalek-2.0.1.crate
+$ ls -la ~/.cargo/registry/cache/*/ml-kem-0.3.7.crate ~/.cargo/registry/cache/*/x25519-dalek-2.0.1.crate
+-rw-r--r-- 1 iam iam 54402 Dec 16 15:58 /home/iam/.cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/ml-kem-0.3.7.crate
+-rw-r--r-- 1 iam iam 87820 Dec 16 15:58 /home/iam/.cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/x25519-dalek-2.0.1.crate
+
+# --- implementation points at the decision ---
+$ grep -n 'use ml_kem\|use x25519_dalek' crates/dome-engine/src/key.rs crates/dome-engine/src/disk_crypto.rs
+crates/dome-engine/src/key.rs:10:use ml_kem::kem::{Decapsulate, Encapsulate, KeyExport};
+crates/dome-engine/src/key.rs:11:use ml_kem::{Ciphertext, EncapsulationKey, Key, MlKem768, Seed};
+crates/dome-engine/src/key.rs:12:use x25519_dalek::{PublicKey, StaticSecret};
+crates/dome-engine/src/disk_crypto.rs:18:use x25519_dalek::{PublicKey, StaticSecret};
+$ grep -n 'use aws_lc_rs::kem\|use aws_lc_rs::agreement' crates/dome-crypto/src/pq.rs
+16:use aws_lc_rs::agreement::{self, EphemeralPrivateKey, UnparsedPublicKey, X25519};
+18:use aws_lc_rs::kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_768};
+
+$ grep -rn --exclude-dir=target -E 'suite2_wrap|suite2_unwrap' crates --include='*.rs' | grep -v '/tests/'
+crates/dome-crypto/src/pq.rs:153:pub fn suite2_wrap(
+crates/dome-crypto/src/pq.rs:196:pub fn suite2_unwrap(blob: &[u8], identity: &Suite2Identity) -> Result<[u8; KEY_LEN], CryptoError> {
+(only definitions; no non-test call sites — release/export use wrap_file_key (age X25519), seen at crates/dome-cli/src/release.rs:370 and packaging.rs:82)
+
+# --- ADR set after this task ---
+$ ls docs/adr
+0001-privilege-acquisition.md
+0002-isolation-model.md
+0003-post-quantum-crypto.md
+0004-release-models-and-protection-tiers.md
+0005-shared-filesystems.md
+0006-access-points.md
+0008-pq-library-decision.md
+
+# --- limits recorded in ADR 0008 ---
+hybrid not pure PQ; ML-KEM-768 only; no PQ signature on the disk; no FIPS claim;
+key file plaintext; chamber binding is measurement-derived; two library stacks;
+no timing measurement of the hybrid wrap in the tree; evidence is not an audit;
+container suite-2 hybrid wrapping has no non-test caller (release/export still age X25519).
