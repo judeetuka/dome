@@ -82,7 +82,7 @@ fn a_read_only_share_refuses_a_write_from_a_chamber() {
 }
 
 #[test]
-fn share_mode_parses_and_defaults_to_read_write() {
+fn share_mode_defaults_to_read_only_and_accepts_explicit_read_write() {
     use dome_config::foundation_recipe::Recipe;
 
     let base = "[foundation]\nname = \"dome/x\"\ninit = \"sentinel\"\nstatic_linking = true\n";
@@ -93,7 +93,15 @@ fn share_mode_parses_and_defaults_to_read_write() {
 
     let default = Recipe::from_toml(&format!("{base}\n[share]\npath = \"s\"\n"))
         .expect("default recipe parses");
-    assert!(!default.share.expect("share").read_only());
+    assert!(
+        default.share.expect("share").read_only(),
+        "a share is read-only unless the recipe declares read-write"
+    );
+
+    let read_write =
+        Recipe::from_toml(&format!("{base}\n[share]\npath = \"s\"\nmode = \"read-write\"\n"))
+            .expect("read-write recipe parses");
+    assert!(!read_write.share.expect("share").read_only());
 
     let bad = Recipe::from_toml(&format!("{base}\n[share]\npath = \"s\"\nmode = \"sometimes\"\n"));
     assert!(bad.is_err(), "an unknown share mode must be refused");

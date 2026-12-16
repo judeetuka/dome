@@ -1155,7 +1155,8 @@ pub struct Share {
     pub path: String,
     /// Where it appears inside the chamber.
     pub at: String,
-    /// Whether the chamber may write through the share: "read-only" or "read-write".
+    /// Whether the chamber may write through the share: "read-only" (the default) or
+    /// "read-write" (an explicit opt-in).
     pub mode: String,
 }
 
@@ -1185,8 +1186,8 @@ impl Share {
             );
         }
 
-        let mode = match mode.unwrap_or("read-write") {
-            "read-only" | "read-write" => mode.unwrap_or("read-write"),
+        let mode = match mode.unwrap_or("read-only") {
+            "read-only" | "read-write" => mode.unwrap_or("read-only"),
             other => {
                 return Err(format!(
                     "a share mode is read-only or read-write, and this is {other:?}"

@@ -22,7 +22,7 @@ fn a_chamber_reads_a_host_directory_through_the_share() {
     std::fs::write(
         &recipe,
         // Written the way a person writes it: a name relative to the recipe, not an absolute path.
-        "[foundation]\nname = \"dome/share\"\ninit = \"sentinel\"\nstatic_linking = true\n\n[shell]\ndefault = \"bash\"\n\n[share]\npath = \"shared\"\n\n",
+        "[foundation]\nname = \"dome/share\"\ninit = \"sentinel\"\nstatic_linking = true\n\n[shell]\ndefault = \"bash\"\n\n[share]\npath = \"shared\"\nmode = \"read-write\"\n\n",
     )
     .expect("recipe");
 

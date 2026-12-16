@@ -1,0 +1,16 @@
+# T70 shared volumes — progress (read-only by default, writable by declaration)
+
+# done:
+#   - a [share] is NOW read-only by default; mode = "read-write" is an explicit opt-in (dome-config
+#     Share::checked_with_mode defaults to read-only; unknown modes refused).
+#   - the share record written by the builder carries the mode on line 2; chambers.rs feeds it to
+#     LaunchRequest.share_read_only; the 9P server refuses every mutating message on a read-only share.
+#   - measured: dome-config share 7 passed; dome-cli share test (explicit read-write) 1 passed in 45.87s;
+#     m7_integration 3 passed (real chamber reads a read-only share and its write is refused; default is
+#     now read-only, explicit read-write accepted).
+
+# NOT done yet (honest):
+#   - one host-side 9P server per mount shared by every chamber (today each chamber has its own server).
+#   - `dome ps` reporting a writable share as a merged trust domain (registry entries carry no share info).
+#   - virtio-fs (9P is the fallback allowed by T70); two chambers reading one directory works only as two
+#     independent mounts of the same host path.
