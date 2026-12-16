@@ -1,0 +1,41 @@
+[package]
+name = "dome-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+dome-config = { path = "../crates/dome-config" }
+dome-guest-agent = { path = "../crates/dome-guest-agent" }
+dome-image = { path = "../crates/dome-image" }
+
+[[bin]]
+name = "dome_parser"
+path = "fuzz_targets/dome_parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "blueprint_toml"
+path = "fuzz_targets/blueprint_toml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sentinel_frame"
+path = "fuzz_targets/sentinel_frame.rs"
+test = false
+doc = false
+bench = false
+
+[profile.release]
+debug = 1
+
+[workspace]
+members = ["."]

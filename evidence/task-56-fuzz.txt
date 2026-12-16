@@ -1,0 +1,114 @@
+Task T56 - fuzz testing setup for Dome
+Status: COMPLETE for the offline-testable deliverables; fuzz crate written but NOT compiled here.
+
+Files delivered (all new; nothing existing modified):
+  fuzz/Cargo.toml
+  fuzz/fuzz_targets/dome_parser.rs
+  fuzz/fuzz_targets/blueprint_toml.rs
+  fuzz/fuzz_targets/sentinel_frame.rs
+  docs/fuzzing.md
+  crates/dome-image/tests/fuzz_robustness.rs       (4 tests)
+  crates/dome-config/tests/fuzz_robustness.rs      (4 tests)
+  crates/dome-guest-agent/tests/fuzz_robustness.rs (3 tests)
+  evidence/task-56-fuzz.txt
+
+Environment:
+  HOME=/home/iam; cargo=/home/iam/.cargo/bin/cargo; CARGO_NET_OFFLINE=true;
+  CARGO_BUILD_JOBS=2 and -j2 on every cargo invocation; no full workspace build;
+  no git add/commit. rustc/cargo 1.100.1.
+
+API reconnaissance (important):
+  PLAN.md T56 names DomeReader::open, but `grep -rn 'DomeReader' crates docs` returns no
+  matches; that type is not in this tree. The actual public structural .dome parsers are
+  dome_image::header::DomeHeader::parse, dome_image::manifest::decode_manifest and
+  dome_image::bundle::Bundle::decode. dome_image::reader::read_container /
+  read_container_with sit above them and verify the container signature before trusting any
+  declared length. PLAN T56 says not to fuzz cryptographic verification, so the fuzz target
+  and the main robustness campaign target the structural decoders; the robustness test also
+  exercises read_container on malformed, truncated and unauthenticated framing.
+  dome-config: Blueprint::from_toml and foundation_recipe::Recipe::from_toml.
+  dome-guest-agent: protocol::decode.
+
+Fuzz tooling check (why fuzz/ is unbuilt here):
+  $ /home/iam/.cargo/bin/cargo fuzz --version
+  error: no such command: `fuzz`
+  No libfuzzer-sys / cargo-fuzz entry in Cargo.lock or the offline ~/.cargo registry cache,
+  and CARGO_NET_OFFLINE=true prevents fetching them. Therefore `cargo fuzz run dome_parser`,
+  `cargo fuzz run blueprint_toml` and `cargo fuzz run sentinel_frame` were NOT compiled or
+  run. docs/fuzzing.md states this explicitly. fuzz/Cargo.toml was parsed by python tomllib
+  (package dome-fuzz, 3 bins), and the three target files pass rustfmt.
+
+Deterministic robustness tests (executed):
+  $ cargo test -p dome-image --test fuzz_robustness -j2
+  running 4 tests
+  test bad_lengths_and_extreme_counts_are_rejected_without_panicking ... ok
+  test truncated_header_manifest_and_bundle_prefixes_are_rejected_without_panicking ... ok
+  test container_reader_rejects_malformed_or_unauthenticated_bytes_without_panicking ... ok
+  test bit_flipped_and_random_bytes_never_panic_across_structural_decoders ... ok
+  test result: ok. 4 passed; 0 failed; 0 ignored; finished in 0.02s
+  exit 0; compile finished in 3.67s (wall 3.8s).
+
+  $ cargo test -p dome-config --test fuzz_robustness -j2
+  running 4 tests
+  test malformed_toml_and_extreme_limits_are_rejected_without_panicking ... ok
+  test large_counts_do_not_panic ... ok
+  test truncated_blueprint_and_recipe_prefixes_never_panic ... ok
+  test bit_flipped_and_random_strings_never_panic ... ok
+  test result: ok. 4 passed; 0 failed; 0 ignored; finished in 0.18s
+  exit 0; compile finished in 2.23s (wall 2.5s).
+
+  $ cargo test -p dome-guest-agent --test fuzz_robustness -j2
+  running 3 tests
+  test bad_lengths_types_and_flags_are_rejected_without_panicking ... ok
+  test truncated_frame_prefixes_are_rejected_without_panicking ... ok
+  test bit_flipped_and_random_frames_never_panic ... ok
+  test result: ok. 3 passed; 0 failed; 0 ignored; finished in 0.00s
+  exit 0; incremental build 0.10s (wall 0.18s).
+
+  Cargo emitted only the pre-existing future-incompat notice for proc-macro-error2 v2.0.1;
+  no warnings from the new test files.
+
+Formatting / fixture checks:
+  $ rustfmt --edition 2024 --config-path .rustfmt.toml --check \
+      crates/dome-image/tests/fuzz_robustness.rs \
+      crates/dome-config/tests/fuzz_robustness.rs \
+      crates/dome-guest-agent/tests/fuzz_robustness.rs \
+      fuzz/fuzz_targets/dome_parser.rs fuzz/fuzz_targets/blueprint_toml.rs \
+      fuzz/fuzz_targets/sentinel_frame.rs
+  exit 0.
+  The rich blueprint fixture in the config test was also checked with the existing
+  target/debug/dome validate --format human <tmp>: valid (2 ports, 1 file, 1 gpio).
+  A temporary check (removed afterward) confirmed both valid_blueprint() and valid_recipe()
+  fixture seeds parse as Ok; the final tests contain only malformed/no-panic assertions.
+
+What the deterministic tests feed (no new dependencies, std only):
+  - dome-image: truncated prefixes of a valid header, manifest and bundle; bit-flipped valid
+    seeds and fixed-seed LCG random bytes (2,500 + 2,500 iterations, 300-byte cap) through
+    DomeHeader::parse, decode_manifest and Bundle::decode; bad manifest lengths (<16),
+    extreme/u16::MAX/u32::MAX/u64::MAX lengths, invalid UTF-8, bad format bytes, huge bundle
+    section counts and name/value lengths; malformed/unauthenticated read_container framing
+    (truncated footer, zero signature, u32::MAX manifest length, suite-2 against suite-1 reader,
+    500 random frames).
+  - dome-config: every character-boundary prefix of valid Blueprint and Recipe TOML; 2,000
+    bit-flipped valid fixtures plus 2,000 random strings (up to 511 chars, TOML syntax +
+    Unicode/NUL) through Blueprint::from_toml and Recipe::from_toml; malformed TOML,
+    zero/overflowing limits, extreme numeric values, duplicate keys, bad recipe values;
+    512 ports and 512 packages to exercise large counts.
+  - dome-guest-agent: every truncated prefix of all six message frames; 3,000 bit-flipped
+    frames plus 3,000 random frames (300-byte cap); bad lengths (MAX_PAYLOAD+1, u32::MAX,
+    MAX_PAYLOAD), unknown types, u16::MAX detail/name lengths, all bad flag bytes 2..=255,
+    trailing bytes, empty payloads.
+  Every parser call is wrapped in catch_unwind so a panic fails with the offending input;
+  malformed classes assert Err, while random/bit-flipped inputs only assert no panic because a
+  mutation can legitimately leave a valid document/frame.
+
+Limits:
+  - fuzz/Cargo.toml and the three fuzz targets were not compiled or run in this environment
+    (cargo-fuzz and libfuzzer-sys unavailable offline). docs/fuzzing.md documents the intended
+    commands and says they are unverified here.
+  - Deterministic tests are not coverage-guided, do not use sanitizers or Miri, and bound
+    input sizes; they complement, not replace, a real cargo-fuzz campaign.
+  - Cryptographic verification is deliberately not fuzzed. read_container is tested only on
+    malformed/unauthenticated framing and never with valid keys.
+  - Scope stayed to the listed new files. `git status --short` for those paths shows only
+    untracked additions; no crate src/, existing test or workspace Cargo.toml was edited.
