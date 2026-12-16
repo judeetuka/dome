@@ -363,26 +363,24 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
     // so a missing binary is skipped rather than failing the build, and a file that is not a
     // static ELF is not shipped as if it were one.
     let mut embedded_sentinel = None;
-    if let Some(sentinel) = default_sentinel() {
-        if let Ok(bytes) = fs::read(&sentinel) {
-            if dome_config::installer::is_static_elf(&bytes).unwrap_or(false) {
-                for directory in ["usr", "usr/bin"] {
-                    if !image.contains(directory) {
-                        image
-                            .add(Entry::directory(directory))
-                            .map_err(|error| error.to_string())?;
-                    }
-                }
-
-                let size = bytes.len();
+    if let Some(sentinel) = default_sentinel()
+        && let Ok(bytes) = fs::read(&sentinel)
+        && dome_config::installer::is_static_elf(&bytes).unwrap_or(false)
+    {
+        for directory in ["usr", "usr/bin"] {
+            if !image.contains(directory) {
                 image
-                    .add(Entry::executable(SENTINEL, bytes))
+                    .add(Entry::directory(directory))
                     .map_err(|error| error.to_string())?;
-                embedded_sentinel = Some(size);
             }
         }
-    }
 
+        let size = bytes.len();
+        image
+            .add(Entry::executable(SENTINEL, bytes))
+            .map_err(|error| error.to_string())?;
+        embedded_sentinel = Some(size);
+    }
     // A share of the host, if the recipe asks for one. Resolved here, once, against the recipe:
     // ".", "~/work" and "/srv/project" all become one absolute directory, which the launch records.
     // The image itself only learns where to mount.
@@ -403,7 +401,16 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
 
         std::fs::write(
             options.output.join("share"),
-            format!("{}:{}\n", directory.display(), share.at),
+            format!(
+                "{}:{}\n{}\n",
+                directory.display(),
+                share.at,
+                if share.read_only() {
+                    "read-only"
+                } else {
+                    "read-write"
+                }
+            ),
         )
         .map_err(|error| format!("cannot record the share: {error}"))?;
     }

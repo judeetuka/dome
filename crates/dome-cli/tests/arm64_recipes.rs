@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use dome_cli::alpine;
-use dome_cli::foundation_build::{BuildOptions, FOUNDATION_INITRAMFS, build};
+use dome_cli::foundation_build::{BuildOptions, build};
 use dome_config::foundation_recipe::{Base, InitChoice, Recipe};
 
 /// The machine code of an aarch64 ELF (EM_AARCH64).

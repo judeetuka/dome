@@ -1,0 +1,26 @@
+# M7 integration: a read-only share, and the tests that prove it
+
+# new capability (tested): recipe [share] mode = "read-only" | "read-write" (default read-write).
+#   - dome-config Foundation Recipe/Share: mode field, validated ('read-only or read-write').
+#   - builder writes the share record as two lines: host:at then the mode.
+#   - chambers.rs reads the mode into LaunchRequest.share_read_only; launch passes read_only to
+#     devices::attach_aperture; Virtio9p::read_only -> ninep::Server::read_only.
+#   - ninep server refuses every mutating message on a read-only share: TWRITE, TCREATE, TLCREATE,
+#     TREMOVE, TWSTAT, and opens for writing (TLOPEN O_WRONLY/O_RDWR/O_CREAT/O_TRUNC; TOPEN mode
+#     write/rw/truncate) with RLERROR 'the share is read-only'. TREAD and directory reads work.
+
+# measured (cargo test -p dome-cli --test m7_integration): 3 passed
+#   - a real chamber (KVM, dome-minimal kernel, static dome-init) mounts the read-only share,
+#     reads 'seen through the share' from the host, its write is refused ('share: cannot write
+#     through the mount'), and host directory has no from-the-chamber.txt.
+#   - share mode parses: read-only true, default read-write false, unknown mode refused.
+#   - docs/threat-model/hardware-apertures.md exists and covers PCI, USB, GPU, GPIO, opt-in, HIGH RISK.
+
+# regressions: dome-config share tests 7 passed; ninep tests 3 passed; dome-cli share test 1 passed
+#   (read-write still writes). clippy clean for dome-config, dome-engine, dome-cli (all targets).
+
+# also fixed: clippy collapsible_if in foundation_build.rs sentinel embedding (T37 code).
+
+# limits: no guest-side read-only mount option was added (the 9p server refusal is the boundary,
+# as planned); T42's GPIO direction criterion is covered by dome-engine tests/gpio_broker.rs;
+# PCI/USB policy validation is covered by dome-config tests/device_apertures.rs.

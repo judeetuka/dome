@@ -39,6 +39,16 @@ impl Virtio9p {
         }
     }
 
+    /// Serve a directory that refuses every write from the chamber.
+    pub fn read_only(root: impl Into<std::path::PathBuf>) -> Self {
+        Self {
+            server: Mutex::new(Server::read_only(root)),
+            last_available: 0,
+            used: 0,
+            served: 0,
+        }
+    }
+
     /// How many requests have been answered, which is how a test knows the mount did anything.
     pub fn served(&self) -> u64 {
         self.served

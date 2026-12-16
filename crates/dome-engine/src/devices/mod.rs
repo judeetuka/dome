@@ -388,7 +388,11 @@ impl ChamberIo {
     }
 
     /// Attach the file aperture: one host directory, served over 9P.
-    pub fn attach_aperture(&mut self, directory: &std::path::Path) -> Result<(), String> {
+    pub fn attach_aperture(
+        &mut self,
+        directory: &std::path::Path,
+        read_only: bool,
+    ) -> Result<(), String> {
         use crate::devices::virtio_9p::Virtio9p;
 
         if !directory.is_dir() {
@@ -401,7 +405,11 @@ impl ChamberIo {
         self.devices
             .add(Box::new(crate::devices::virtio_mmio::VirtioMmio::new(
                 base,
-                Virtio9p::new(directory),
+                if read_only {
+                    Virtio9p::read_only(directory)
+                } else {
+                    Virtio9p::new(directory)
+                },
             )));
 
         Ok(())

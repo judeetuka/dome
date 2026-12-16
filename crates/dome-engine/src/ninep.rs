@@ -65,6 +65,8 @@ struct Fid {
 pub struct Server {
     root: PathBuf,
     fids: BTreeMap<u32, Fid>,
+    /// A read-only share refuses every message that would change the directory or a file in it.
+    read_only: bool,
 }
 
 impl Server {
@@ -79,7 +81,18 @@ impl Server {
         Self {
             root,
             fids: BTreeMap::new(),
+            read_only: false,
         }
+    }
+
+    /// Serve a directory that refuses every write from the chamber.
+    ///
+    /// The refusal is server-side, so it holds whatever options the guest mounted with; the
+    /// guest's mount flags are not the boundary.
+    pub fn read_only(root: impl Into<PathBuf>) -> Self {
+        let mut server = Self::new(root);
+        server.read_only = true;
+        server
     }
 
     /// Answer one message, returning the reply.
@@ -108,6 +121,30 @@ impl Server {
     fn dispatch(&mut self, kind: u8, body: &[u8]) -> Result<Vec<u8>, String> {
         let mut reader = Reader::new(body);
         let mut reply = Vec::new();
+
+        if self.read_only {
+            let mut probe = Reader::new(body);
+            let refused = match kind {
+                kind::TWRITE | kind::TCREATE | kind::TLCREATE | kind::TREMOVE | kind::TWSTAT => true,
+                // Linux open(2) bits: O_WRONLY/RDWR, O_CREAT, O_TRUNC.
+                kind::TLOPEN => {
+                    let _fid = probe.u32();
+                    let flags = probe.u32().unwrap_or(0);
+                    flags & 0x3 != 0 || flags & 0x40 != 0 || flags & 0x200 != 0
+                }
+                // 9P2000 open modes: 0 read, 1 write, 2 read-write, plus the truncate bit.
+                kind::TOPEN => {
+                    let _fid = probe.u32();
+                    let mode = probe.u8().unwrap_or(0);
+                    mode & 0x3 != 0 || mode & 0x10 != 0
+                }
+                _ => false,
+            };
+
+            if refused {
+                return Err("the share is read-only".to_owned());
+            }
+        }
 
         match kind {
             kind::TVERSION => {

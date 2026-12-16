@@ -40,6 +40,8 @@ pub struct LaunchRequest {
     pub disk: Option<PathBuf>,
     /// Optional directory shown inside the chamber: a share of the host.
     pub share: Option<PathBuf>,
+    /// Whether the share refuses writes from the chamber.
+    pub share_read_only: bool,
     /// Optional key for a sealed disk. Without it, a sealed image is not opened at all.
     pub disk_key: Option<PathBuf>,
     /// This chamber's measurement: what a sealed disk is bound to. Only the caller knows what it is
@@ -76,6 +78,7 @@ impl LaunchRequest {
             initramfs: None,
             disk: None,
             share: None,
+            share_read_only: false,
             disk_key: None,
             disk_measurement: None,
             cmdline: "console=ttyS0 earlyprintk=ttyS0 panic=1".to_owned(),
@@ -172,7 +175,7 @@ fn attach_disk(request: &LaunchRequest, io: &mut ChamberIo) -> Result<(), Engine
     }
 
     if let Some(directory) = &request.share {
-        io.attach_aperture(directory)
+        io.attach_aperture(directory, request.share_read_only)
             .map_err(|error| EngineError::Setup(error.to_string()))?;
     }
 

@@ -274,10 +274,12 @@ fn boot_inner(options: &RunOptions) -> Result<String, String> {
         // wrote rather than inferred: a directory that names none has none.
         let record = initramfs.with_file_name("share");
 
-        if let Ok(text) = std::fs::read_to_string(&record)
-            && let Some((host, _mount)) = text.trim().split_once(':')
-        {
-            request.share = Some(std::path::PathBuf::from(host));
+        if let Ok(text) = std::fs::read_to_string(&record) {
+            let mut lines = text.trim().lines();
+            if let Some((host, _mount)) = lines.next().and_then(|line| line.split_once(':')) {
+                request.share = Some(std::path::PathBuf::from(host));
+                request.share_read_only = lines.next() == Some("read-only");
+            }
         }
     }
 

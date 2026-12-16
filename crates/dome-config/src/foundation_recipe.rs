@@ -687,6 +687,9 @@ impl Recipe {
             path: String,
             /// Where it appears inside the chamber.
             at: Option<String>,
+            /// "read-only" or "read-write" (the default).
+            #[serde(default)]
+            mode: Option<String>,
         }
 
         #[derive(serde::Deserialize)]
@@ -788,12 +791,15 @@ impl Recipe {
             artifacts: file.build.artifacts,
             share: match file.share {
                 None => None,
-                Some(share) => Some(Share::checked(&share.path, share.at.as_deref()).map_err(
-                    |error| ConfigError::InvalidValue {
-                        field: "share",
-                        reason: error,
-                    },
-                )?),
+                Some(share) => Some(
+                    Share::checked_with_mode(&share.path, share.at.as_deref(), share.mode.as_deref())
+                        .map_err(
+                        |error| ConfigError::InvalidValue {
+                            field: "share",
+                            reason: error,
+                        },
+                    )?,
+                ),
             },
             user: match file.user {
                 None => UserSpec::Host,
@@ -1149,14 +1155,26 @@ pub struct Share {
     pub path: String,
     /// Where it appears inside the chamber.
     pub at: String,
+    /// Whether the chamber may write through the share: "read-only" or "read-write".
+    pub mode: String,
 }
 
 impl Share {
     /// Where a share appears when a recipe does not say.
     pub const DEFAULT_AT: &'static str = "/work";
 
+    /// Whether this share refuses writes.
+    pub fn read_only(&self) -> bool {
+        self.mode == "read-only"
+    }
+
     /// Check what a recipe wrote, without touching the file system.
     pub fn checked(path: &str, at: Option<&str>) -> Result<Self, String> {
+        Self::checked_with_mode(path, at, None)
+    }
+
+    /// Check what a recipe wrote, with the optional mode.
+    pub fn checked_with_mode(path: &str, at: Option<&str>, mode: Option<&str>) -> Result<Self, String> {
         if path.trim().is_empty() {
             return Err("a share needs a directory".to_owned());
         }
@@ -1167,9 +1185,19 @@ impl Share {
             );
         }
 
+        let mode = match mode.unwrap_or("read-write") {
+            "read-only" | "read-write" => mode.unwrap_or("read-write"),
+            other => {
+                return Err(format!(
+                    "a share mode is read-only or read-write, and this is {other:?}"
+                ));
+            }
+        };
+
         Ok(Self {
             path: path.to_owned(),
             at: at.unwrap_or(Self::DEFAULT_AT).to_owned(),
+            mode: mode.to_owned(),
         })
     }
 
