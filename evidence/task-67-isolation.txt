@@ -1,0 +1,195 @@
+Task T67 — Maximal-Isolation Baseline audit (cross-cutting, gates M3 sign-off)
+Status: AUDIT COMPLETE — baseline is PARTIAL; honest gaps recorded below. M3 sign-off
+        should not treat T67 as fully met.
+
+Scope / files changed:
+  NEW crates/dome-engine/tests/isolation_baseline.rs
+  NEW evidence/task-67-isolation.txt
+  No source, Cargo.toml, workspace dependency or existing-test changes; no git add/commit.
+
+Environment (measured at audit time):
+  HOME=/home/iam; cargo=/home/iam/.cargo/bin/cargo; CARGO_NET_OFFLINE=true; -j2 max.
+  /dev/kvm present (crw-rw-rw-); /sys/kernel/iommu_groups has 0 entries; nproc=14;
+  /proc/meminfo MemTotal ≈ 15404 MiB (host RAM tight, ~3.4 GiB available).
+  cgroup delegation state: delegated root exists under
+  /sys/fs/cgroup/user.slice/user-1000.slice/<user>/dome/chambers, but its parent
+  cgroup.subtree_control is empty; leftover chamber dirs have no memory.max, and fresh
+  writes return EACCES (see cgroup test run below).
+  fuzz/: directory appeared during this audit (T56 work) with 3 targets and no device
+  targets / no seed corpus; docs/fuzzing.md says cargo-fuzz and libfuzzer-sys are not
+  installed and not in the offline cache.
+
+========================================================================
+Acceptance criteria — criterion-by-criterion
+========================================================================
+
+1. [GAP] Device set is a closed type ('echo 1 > /dev/kvm'-style mistakes impossible).
+   Evidence that it is NOT closed:
+   - crates/dome-engine/src/devices/mod.rs:26  pub trait Device (public, implementable).
+   - devices/mod.rs:110  pub fn add(&mut self, device: Box<dyn Device>) on DeviceSet.
+   - devices/mod.rs:484  pub fn from_devices(devices: DeviceSet) on ChamberIo.
+   - devices/mod.rs:493  pub fn devices_mut(&mut self) -> &mut DeviceSet.
+   - crates/dome-engine/src/launch.rs:264  pub fn launch_with(&self, ..., mut io: ChamberIo).
+   DeviceSet stores Vec<Box<dyn Device>>; any caller can attach any device type, so
+   adding a device is not a compile-time decision. No closed enum exists.
+   Also, the current default set is wider than PLAN's UART + virtio-mmio + virtio-blk:
+   with_console() attaches UART + CMOS RTC (devices/mod.rs:444-450); virtio-net
+   (with_console_and_network) and virtio-9p (attach_aperture) are public paths, and lib.rs:16-17
+   documents UART, CMOS, virtio-mmio, virtio-blk, virtio-net, virtio-9p as the pinned model.
+   Existing tests cover routing/default set, not compile-time closedness.
+
+2. [PARTIAL] CPUID template has CET (and any other unimplemented feature) clear, asserted
+   by test.
+   Met:
+   - crates/dome-engine/src/cpuid.rs:37-47 mask_unimplemented clears CET_SS (leaf 7,
+     subleaf 0, ECX bit 7) and CET_IBT (EDX bit 20) before the CPUID is handed to the vCPU.
+   - crates/dome-engine/tests/vcpu.rs:41 cpu_policy_does_not_advertise_cet passed on this
+     host (test output below), not skipped.
+   - Added a non-vacuity test in isolation_baseline.rs: synthetic CPUID with CET_SS / CET_IBT
+     makes advertises_cet() true; zeroed bits make it false.
+   Gap:
+   - crates/dome-engine/src/cpuid.rs:22-25 engine_cpuid starts from
+     kvm.get_supported_cpuid(KVM_MAX_CPUID_ENTRIES) ('host CPUID minus CET'), NOT a
+     deny-by-default allowlist. Only CET is masked; all other host features pass through.
+     This does not satisfy ADR 0002 B / PLAN T67 'start from a deny-by-default template and
+     opt features in deliberately' and brushes against 'Do not pass through CPUID wholesale'.
+   - docs/spike-kvm.md:73 still lists 'Replace the hard-coded CPUID mask with a reviewed
+     feature allowlist' as an open next step.
+
+3. [GAP] Per-device I/O rate limit enforced, with a flood/backpressure test.
+   No rate-limiter exists for device I/O. Grep of devices/mod.rs, devices/virtio_api files,
+   virtqueue.rs and launch.rs found no budget, throttle or backpressure hook; Device/DeviceSet
+   traits have no rate-limiting method or state. Existing limits are unrelated:
+   - crates/dome-engine/src/gpio.rs rate-limits GPIO aperture writes (not device loop I/O);
+   - launch.rs:28 MAX_EXITS = 5_000_000 is a global exit cap, not a per-device I/O limit;
+   - launch.rs:557 watchdog bounds wall-clock boot time, not per-device I/O rate.
+   Per instruction, inspected and documented rather than redesigning the device/loop
+   contract. Adding rate limiting would require a new budget/backpressure contract and a
+   flood test that observes throttling.
+
+4. [PARTIAL / GAP on over-cap containment evidence] A chamber exceeding its vCPU/memory/PID
+   cap is contained without host impact.
+   What exists and was verified:
+   - Engine validation: crates/dome-engine/src/linux.rs:92-112 refuses memory > host RAM
+     (EngineError::Memory) and vCPUs > host available_parallelism (EngineError::Setup).
+   - Existing tests: tests/linux_engine.rs validation_rejects_more_memory_than_the_host_has,
+     tests/m8_integration.rs linux_engine_validation_refuses_memory_beyond_the_host (passed).
+   - Added tests (isolation_baseline.rs):
+     * memory_above_the_engine_sanity_ceiling_is_a_typed_error (MAX_MEMORY_BYTES = 1 TiB in
+       src/memory.rs:16; fails with EngineError::Memory before allocation).
+     * the_vcpu_ceiling_refuses_more_cpus_than_the_host_has (host CPUs + 1 -> typed Setup
+       error naming vCPUs).
+   - Hung chamber killable: launch.rs:357 installs a SIGALRM watchdog on the vCPU thread;
+     tests/launch.rs:126 a_guest_that_never_stops_is_terminated_by_the_time_limit passed
+     (2.07s wall clock for a 2s limit).
+   - Engine cage: tests/sandbox.rs 9/9 passed (NoNewPrivs, undumpable, core=0, namespaces,
+     seccomp SIGSYS, Landlock, loopback, real kernel boots inside the cage).
+   - Cgroup caps code: crates/dome-supervisor/src/cgroup.rs:127-140 writes memory.max,
+     cpu.max, pids.max from ResourceLimits; tests/cgroup.rs asserts values/attach/destroy.
+   Gap:
+   - No test runs a process over memory.max / pids.max / cpu.max and observes containment
+     (OOM kill, fork refusal, CPU throttle, cgroup.kill) or asserts no host impact.
+   - In this audit run, dome-supervisor --test cgroup PASSED 6/6 but four tests printed
+     'skipping: cgroup write failed at .../memory.max: Permission denied (os error 13)' and
+     returned early: limits_are_written_to_the_kernel, more_cpus_raise_both_the_cpu_and_
+     process_limits, a_process_can_be_attached, destroy_removes_the_directory. Only
+     the_delegated_root_is_inside_the_cgroup_hierarchy and an_unsafe_chamber_id_is_refused
+     really ran. So cap-file writes were NOT reverified on this host state.
+   - Over-cap containment test belongs in dome-supervisor/tests/cgroup.rs (or a chamber test),
+     outside this audit's write scope; dome-engine tests cannot depend on dome-supervisor
+     (no dev-dependency and Cargo.toml frozen).
+
+5. [MET] Requesting a PCI/USB (DMA-capable) aperture on this host fails with typed
+   EngineError::IoMmuUnavailable naming the missing IOMMU.
+   - crates/dome-engine/src/linux.rs:81-89: if DeviceAccess::ExplicitApertures &&
+     !iommu_enforced(), returns EngineError::IoMmuUnavailable("this host exposes no IOMMU
+     groups, so device passthrough cannot be contained").
+   - linux.rs:170-176 iommu_enforced() probes /sys/kernel/iommu_groups; host has 0 entries,
+     so refusal path is live here.
+   - Existing tests passed: tests/linux_engine.rs:75 validation_refuses_dma_apertures_without_
+     an_iommu (5 passed in file), tests/m8_integration.rs:281 (13 passed in file).
+   - Added test isolation_baseline.rs a_dma_aperture_refusal_is_typed_and_names_the_missing_
+     iommu asserts both the variant and that Display/message contains 'iommu'.
+   - Also checked must-not: no SMM, PCI hole, USB or nested-virtualization device code in
+     crates/dome-engine/src (grep only found comments/confidentiality enum); docs/device-set.md
+     records no PCI hole; confidential-memory detection reports Unavailable unless hardware
+     flags+devices are present (linux.rs:124-166; confidential_memory_is_reported_honestly passed).
+
+6. [GAP] Every device parser has a fuzz target and a seed corpus.
+   - At audit time fuzz/ contains only T56 targets: dome_parser (dome-image structural
+     parsers), blueprint_toml (dome-config), sentinel_frame (guest-agent protocol).
+     None target dome-engine device parsers, and there is no corpus/ directory.
+   - Device parsers that read guest-controlled data and still need fuzz targets: virtqueue
+     descriptor/queue state parsing (devices/virtqueue.rs, read_descriptor in devices/mod.rs),
+     virtio-mmio transport register/queue setup (devices/virtio_mmio.rs), virtio-blk request
+     parsing (devices/virtio_blk.rs), virtio-net header/frame parsing (devices/virtio_net.rs),
+     virtio-9p request parsing (devices/virtio_9p.rs), UART (devices/uart16550.rs), CMOS
+     (devices/cmos.rs).
+   - docs/fuzzing.md records cargo-fuzz and libfuzzer-sys are unavailable offline, so even
+     the existing targets are uncompiled/unrun here; deterministic tests are not fuzz targets.
+   - T56 is owned separately; this audit does not modify it.
+
+========================================================================
+Tests added (new file crates/dome-engine/tests/isolation_baseline.rs)
+========================================================================
+  1. memory_above_the_engine_sanity_ceiling_is_a_typed_error
+  2. linux::the_cet_check_detects_shadow_stack_and_ibt_bits
+  3. linux::a_dma_aperture_refusal_is_typed_and_names_the_missing_iommu
+  4. linux::the_vcpu_ceiling_refuses_more_cpus_than_the_host_has
+
+========================================================================
+Commands run and measured results
+========================================================================
+All commands: HOME=/home/iam CARGO_NET_OFFLINE=true /home/iam/.cargo/bin/cargo ... -j2
+
+1) cargo test -p dome-engine --test isolation_baseline -j2 -- --nocapture
+   result: ok. 4 passed; 0 failed; 0 ignored; finished in 0.00s
+   (test binaries are emitted under target/debug/build/<crate>/<hash>/out/ by this harness)
+
+2) cargo test -p dome-engine --test vcpu --test linux_engine --test chamber_devices --test devices -j2
+   vcpu:            ok. 4 passed  (includes cpu_policy_does_not_advertise_cet)
+   linux_engine:    ok. 5 passed  (includes validation_refuses_dma_apertures_without_an_iommu,
+                                   validation_rejects_more_memory_than_the_host_has)
+   chamber_devices: ok. 4 passed
+   devices:         ok. 22 passed
+   total: 35 passed; 0 failed
+
+3) cargo test -p dome-engine --test m8_integration -j2
+   result: ok. 13 passed; 0 failed
+   (includes linux_engine_validation_refuses_dma_apertures_without_an_iommu,
+    linux_engine_validation_refuses_memory_beyond_the_host)
+
+4) cargo test -p dome-supervisor --test cgroup -j2 -- --nocapture
+   result: ok. 6 passed; 0 failed
+   BUT skipped internally with EACCES on memory.max (see gap 4):
+     limits_are_written_to_the_kernel, more_cpus_raise_both_the_cpu_and_process_limits,
+     a_process_can_be_attached, destroy_removes_the_directory all returned early.
+   Actual assertions executed: the_delegated_root_is_inside_the_cgroup_hierarchy,
+   an_unsafe_chamber_id_is_refused. Host state: dome/chambers parent subtree_control empty;
+   leftover test dirs lack memory.max. Not a code change; do not claim caps verified this run.
+
+5) cargo test -p dome-engine --test launch a_guest_that_never_stops_is_terminated_by_the_time_limit -j2 -- --nocapture
+   result: ok. 1 passed; 0 failed; finished in 2.07s (timeout was 2s)
+
+6) cargo test -p dome-engine --test sandbox -j2
+   result: ok. 9 passed; 0 failed; finished in 10.13s
+   (includes a_real_kernel_boots_inside_the_cage; cage probe spawns disposable child)
+
+========================================================================
+Remaining work before T67 can be ticked (M3 sign-off blockers)
+========================================================================
+  A. Closed device set: replace public Box<dyn Device>/add escape hatches with a closed
+     enum/builder that cannot accept an unlisted device without editing the central list;
+     reconcile CMOS/virtio-net/virtio-9p with PLAN T67's three-device list (each needs a
+     threat-model entry and fuzz coverage per ADR 0002).
+  B. CPUID: replace host-CPUID-minus-CET with a deny-by-default reviewed allowlist and a
+     test that an unlisted feature (not just CET) is cleared.
+  C. Per-device I/O rate limiting with a flood/backpressure test (needs a design decision on
+     the device/exit-loop contract).
+  D. Cgroup containment test: run a memory hog / fork bomb / CPU spinner over memory.max,
+     pids.max, cpu.max and assert containment (OOM/fork failure/throttle) and that the host
+     is unaffected; also fix the host delegation state so cgroup tests execute rather than
+     skip. Note the current run could not verify cap writes due to EACCES.
+  E. Device-parser fuzz targets + seed corpus for all parsers in crates/dome-engine/src/devices
+     (and make them buildable when cargo-fuzz/libfuzzer-sys are available; offline currently
+     prevents that).
