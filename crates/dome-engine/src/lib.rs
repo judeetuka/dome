@@ -29,11 +29,18 @@ pub mod launch;
 pub mod loader;
 pub mod memory;
 pub mod ninep;
+pub mod platform;
 pub mod sandbox;
 pub mod vcpu;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
+
+#[cfg(target_os = "macos")]
+pub mod macos;
+
+#[cfg(target_os = "windows")]
+pub mod windows;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchPlan {
@@ -141,6 +148,48 @@ pub struct EngineCapabilities {
     pub confidential_memory: ConfidentialMemory,
     /// Whether the host enforces an IOMMU, without which no DMA-capable aperture is safe.
     pub enforces_iommu: bool,
+}
+
+impl HostOs {
+    /// Stable wire name for reports and blueprints.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Linux => "linux",
+            Self::Macos => "macos",
+            Self::Windows => "windows",
+        }
+    }
+}
+
+impl CpuArch {
+    /// Stable wire name for reports and blueprints.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::X86_64 => "x86_64",
+            Self::Aarch64 => "aarch64",
+        }
+    }
+}
+
+impl AccelerationMode {
+    /// Stable wire name for reports and blueprints.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NativeHypervisor => "native-hypervisor",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+impl PreparedStorageMode {
+    /// Stable wire name for reports and blueprints.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::RawSparse => "raw-sparse",
+            Self::PlatformNative => "platform-native",
+            Self::MemoryOnly => "memory-only",
+        }
+    }
 }
 
 pub trait Engine {

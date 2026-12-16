@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use dome_config::Blueprint;
+use dome_engine::EngineCapabilities;
 use dome_host_linux::{HostReport, ProbeRoot};
 
 pub mod alpine;
@@ -791,15 +792,173 @@ fn dispatch(command: Commands) -> Result<String, CliError> {
     }
 }
 
+/// Platform engine record appended to the host report by `dome doctor`.
+struct PlatformEngineReport {
+    capabilities: EngineCapabilities,
+    hypervisor_available: bool,
+}
+
+impl PlatformEngineReport {
+    fn new(capabilities: EngineCapabilities, hypervisor_available: bool) -> Self {
+        Self {
+            capabilities,
+            hypervisor_available,
+        }
+    }
+
+    fn to_toml(&self) -> String {
+        let capabilities = &self.capabilities;
+        format!(
+            concat!(
+                "\n\n[platform_engine]\n",
+                "host_os = \"{}\"\n",
+                "host_arch = \"{}\"\n",
+                "engine = \"{}\"\n",
+                "hypervisor_available = {}\n",
+                "acceleration = \"{}\"\n",
+                "guest_arches = [{}]\n",
+                "storage_modes = [{}]\n",
+                "supports_gpio_apertures = {}\n",
+                "supports_file_apertures = {}\n",
+                "supports_display = {}\n",
+                "supports_cold_seals = {}\n",
+                "confidential_memory = \"{}\"\n",
+                "enforces_iommu = {}\n"
+            ),
+            capabilities.host_os.as_str(),
+            capabilities.host_arch.as_str(),
+            capabilities.name,
+            self.hypervisor_available,
+            capabilities.acceleration.as_str(),
+            toml_string_list(capabilities.guest_arches.iter().map(|arch| arch.as_str())),
+            toml_string_list(capabilities.storage_modes.iter().map(|mode| mode.as_str())),
+            capabilities.supports_gpio_apertures,
+            capabilities.supports_file_apertures,
+            capabilities.supports_display,
+            capabilities.supports_cold_seals,
+            capabilities.confidential_memory.as_str(),
+            capabilities.enforces_iommu,
+        )
+    }
+
+    fn to_human_text(&self) -> String {
+        let capabilities = &self.capabilities;
+        format!(
+            concat!(
+                "\nplatform engine: {}\n",
+                "host os: {}\n",
+                "host arch: {}\n",
+                "hypervisor available: {}\n",
+                "acceleration: {}\n",
+                "guest arches: {}\n",
+                "storage modes: {}\n",
+                "gpio apertures: {}\n",
+                "file apertures: {}\n",
+                "display: {}\n",
+                "cold seals: {}\n",
+                "confidential memory: {}\n",
+                "iommu enforced: {}\n"
+            ),
+            capabilities.name,
+            capabilities.host_os.as_str(),
+            capabilities.host_arch.as_str(),
+            yes_no(self.hypervisor_available),
+            capabilities.acceleration.as_str(),
+            human_list(capabilities.guest_arches.iter().map(|arch| arch.as_str())),
+            human_list(capabilities.storage_modes.iter().map(|mode| mode.as_str())),
+            yes_no(capabilities.supports_gpio_apertures),
+            yes_no(capabilities.supports_file_apertures),
+            yes_no(capabilities.supports_display),
+            yes_no(capabilities.supports_cold_seals),
+            capabilities.confidential_memory.as_str(),
+            yes_no(capabilities.enforces_iommu),
+        )
+    }
+}
+
+fn toml_string_list<'a>(items: impl Iterator<Item = &'a str>) -> String {
+    items
+        .map(|item| format!("\"{item}\""))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn human_list<'a>(items: impl Iterator<Item = &'a str>) -> String {
+    let listed = items.collect::<Vec<_>>().join(", ");
+    if listed.is_empty() {
+        "none".to_owned()
+    } else {
+        listed
+    }
+}
+
+fn yes_no(value: bool) -> &'static str {
+    if value { "yes" } else { "no" }
+}
+
+/// Detect the platform engine record for the host being reported.
+///
+/// Linux derives KVM usability from the same probe root the rest of `doctor` reads,
+/// so `--fixtures` stays deterministic. macOS and Windows call their engine's
+/// capability detection directly; neither has a launch back end yet (M8 rescope).
+#[cfg(target_os = "linux")]
+fn platform_engine_report(report: &HostReport) -> PlatformEngineReport {
+    let (host_os, host_arch) = dome_engine::platform::current_platform();
+    // KVM is usable only when /dev/kvm can actually be opened read-write.
+    let hypervisor_available = report.virtualization.kvm_device_readable;
+    let mut capabilities =
+        dome_engine::platform::platform_capabilities(host_os, host_arch, hypervisor_available);
+    capabilities.confidential_memory = confidential_memory(&report.confidential);
+    capabilities.enforces_iommu = report.confidential.iommu_enforced;
+
+    PlatformEngineReport::new(capabilities, hypervisor_available)
+}
+
+#[cfg(target_os = "linux")]
+fn confidential_memory(
+    report: &dome_host_linux::ConfidentialReport,
+) -> dome_engine::ConfidentialMemory {
+    use dome_engine::ConfidentialMemory;
+
+    if report.cpu_tdx && report.tdx_device_present {
+        ConfidentialMemory::Tdx
+    } else if report.cpu_sme_or_sev && report.sev_device_present {
+        ConfidentialMemory::Sev
+    } else {
+        ConfidentialMemory::Unavailable
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn platform_engine_report(_report: &HostReport) -> PlatformEngineReport {
+    let capabilities = dome_engine::macos::MacOSEngine::detect_capabilities();
+    let hypervisor_available =
+        capabilities.acceleration == dome_engine::AccelerationMode::NativeHypervisor;
+    PlatformEngineReport::new(capabilities, hypervisor_available)
+}
+
+#[cfg(target_os = "windows")]
+fn platform_engine_report(_report: &HostReport) -> PlatformEngineReport {
+    let capabilities = dome_engine::windows::WindowsEngine::detect_capabilities();
+    let hypervisor_available =
+        capabilities.acceleration == dome_engine::AccelerationMode::NativeHypervisor;
+    PlatformEngineReport::new(capabilities, hypervisor_available)
+}
+
 fn run_doctor(format: OutputFormat, fixtures: Option<PathBuf>) -> String {
     let report = match fixtures {
         Some(root) => HostReport::probe_root(&ProbeRoot::new(root)),
         None => HostReport::probe_host(),
     };
+    let platform_engine = platform_engine_report(&report);
 
     match format {
-        OutputFormat::Toml => report.to_toml(),
-        OutputFormat::Human => report.to_human_text(),
+        OutputFormat::Toml => format!("{}{}", report.to_toml(), platform_engine.to_toml()),
+        OutputFormat::Human => format!(
+            "{}{}",
+            report.to_human_text(),
+            platform_engine.to_human_text()
+        ),
     }
 }
 
@@ -926,6 +1085,128 @@ impl CliError {
             // failure, which the CLI contract keeps distinct from misusing the command line.
             Self::Failed(_) => 5,
             _ => 2,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dome_engine::platform::platform_capabilities;
+    use dome_engine::{CpuArch, HostOs};
+
+    fn fixture_doctor(format: &str) -> String {
+        run(vec![
+            "doctor".to_owned(),
+            "--format".to_owned(),
+            format.to_owned(),
+            "--fixtures".to_owned(),
+            "../../tests/fixtures/linux-host".to_owned(),
+        ])
+        .expect("doctor succeeds on a fixture host")
+    }
+
+    #[test]
+    fn doctor_toml_reports_a_linux_platform_engine_from_the_fixture() {
+        let output = fixture_doctor("toml");
+        let parsed: toml::Value =
+            toml::from_str(&output).expect("doctor output must remain valid TOML");
+        let engine = parsed
+            .get("platform_engine")
+            .and_then(toml::Value::as_table)
+            .expect("platform_engine table");
+
+        assert_eq!(
+            engine.get("host_os").and_then(toml::Value::as_str),
+            Some("linux")
+        );
+        assert_eq!(
+            engine.get("engine").and_then(toml::Value::as_str),
+            Some("linux-kvm")
+        );
+        assert_eq!(
+            engine
+                .get("hypervisor_available")
+                .and_then(toml::Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            engine.get("enforces_iommu").and_then(toml::Value::as_bool),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn doctor_human_reports_a_linux_platform_engine_from_the_fixture() {
+        let output = fixture_doctor("human");
+        for expected in [
+            "platform engine: linux-kvm",
+            "host os: linux",
+            "hypervisor available: yes",
+            "acceleration: native-hypervisor",
+            "iommu enforced: yes",
+        ] {
+            assert!(
+                output.contains(expected),
+                "missing {expected} in:\n{output}"
+            );
+        }
+    }
+
+    #[test]
+    fn platform_engine_record_renders_every_platform_shape() {
+        let engines = [
+            (HostOs::Linux, "linux-kvm"),
+            (HostOs::Macos, "macos-hypervisor"),
+            (HostOs::Windows, "windows-whp"),
+        ];
+
+        for (host_os, engine_name) in engines {
+            for host_arch in [CpuArch::X86_64, CpuArch::Aarch64] {
+                for hypervisor_available in [true, false] {
+                    let capabilities =
+                        platform_capabilities(host_os, host_arch, hypervisor_available);
+                    let record = PlatformEngineReport::new(capabilities, hypervisor_available);
+                    let expected_acceleration = if hypervisor_available {
+                        "native-hypervisor"
+                    } else {
+                        "unavailable"
+                    };
+
+                    let parsed: toml::Value =
+                        toml::from_str(&record.to_toml()).expect("valid platform engine TOML");
+                    let table = parsed
+                        .get("platform_engine")
+                        .and_then(toml::Value::as_table)
+                        .expect("platform_engine table");
+                    assert_eq!(
+                        table.get("engine").and_then(toml::Value::as_str),
+                        Some(engine_name)
+                    );
+                    assert_eq!(
+                        table.get("host_os").and_then(toml::Value::as_str),
+                        Some(host_os.as_str())
+                    );
+                    assert_eq!(
+                        table.get("host_arch").and_then(toml::Value::as_str),
+                        Some(host_arch.as_str())
+                    );
+                    assert_eq!(
+                        table.get("acceleration").and_then(toml::Value::as_str),
+                        Some(expected_acceleration)
+                    );
+
+                    let human = record.to_human_text();
+                    for expected in [
+                        format!("platform engine: {engine_name}"),
+                        format!("host os: {}", host_os.as_str()),
+                        format!("host arch: {}", host_arch.as_str()),
+                        format!("acceleration: {expected_acceleration}"),
+                    ] {
+                        assert!(human.contains(&expected), "missing {expected} in:\n{human}");
+                    }
+                }
+            }
         }
     }
 }

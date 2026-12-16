@@ -1,0 +1,175 @@
+# T43 + T45 + T47 — M8 platform engine stubs and cross-platform doctor
+
+# Scope
+Only crates/dome-engine/** and crates/dome-cli/src/lib.rs were changed, plus this
+evidence file. No other manifests, fixtures, docs, or tests were modified.
+
+# Files changed
+crates/dome-engine/src/lib.rs      +49      platform/macos/windows module gates;
+                                             HostOs/CpuArch/AccelerationMode/PreparedStorageMode as_str
+crates/dome-engine/src/platform.rs new      portable capability shapes, current_platform,
+                                             probe parsers, 8 unit tests
+crates/dome-engine/src/macos.rs    new      MacOSEngine stub, Apple Hypervisor probe, Engine impl, tests
+crates/dome-engine/src/windows.rs  new      WindowsEngine stub, WinHvPlatform.dll probe, Engine impl, tests
+crates/dome-cli/src/lib.rs         +283/-2  [platform_engine] record in doctor TOML and human text,
+                                             plus 3 unit tests
+evidence/task-43-45-47-m8.txt     new      this file
+
+Pure LOC (non-blank, non-comment): platform.rs 186, macos.rs 91, windows.rs 82,
+dome-engine/src/lib.rs 133, dome-cli/src/lib.rs 885 (file already exceeded the 250-LOC
+heuristic before this change; scope restricted edits to this file, so no split was made).
+
+# What was implemented
+- T43: MacOSEngine behind #[cfg(target_os = "macos")]. detect_capabilities() returns
+  EngineCapabilities built by platform_capabilities(current_platform(), probe). Probe runs
+  `/usr/sbin/sysctl -n kern.hv_support` (Apple Hypervisor support; `hw.optional.applehv`
+  is queried only if the first sysctl is unreadable). NativeHypervisor when available,
+  Unavailable otherwise. Implements Engine; validate() always refuses with
+  EngineError::DeviceUnavailable naming the T44 stub.
+- T45: WindowsEngine behind #[cfg(target_os = "windows")]. detect_capabilities() probes
+  `%SystemRoot%\System32\WinHvPlatform.dll` (fallback C:\Windows). NativeHypervisor when
+  present, Unavailable otherwise. Implements Engine; validate() always refuses with
+  EngineError::DeviceUnavailable naming the T46 stub.
+- Portable harness: platform::platform_capabilities(host_os, host_arch, hypervisor),
+  platform::current_platform(), platform::parse_sysctl_flag(), platform::whp_dll_present();
+  compiled on every host. Unit tests cover Linux/macOS/Windows x x86_64/aarch64 x
+  hypervisor available/unavailable, wire names, sysctl parsing, and WHP path probing.
+- T47: `dome doctor` appends a platform engine record in both formats: host_os, host_arch,
+  engine (linux-kvm / macos-hypervisor / windows-whp), hypervisor_available, acceleration,
+  guest_arches, storage_modes, supports_* flags, confidential_memory, enforces_iommu.
+  Linux keeps deriving KVM usability and confidential/IOMMU facts from the same HostReport
+  probe root (so --fixtures stays deterministic); existing doctor output is unchanged and
+  the new table is appended. macOS/Windows call their engine's detect_capabilities().
+
+# Commands and measured results
+
+All commands run from the repository root with HOME=/home/iam and
+PATH=/home/iam/.cargo/bin:$PATH, CARGO_NET_OFFLINE=true unless noted below.
+
+$ cargo test -p dome-engine -j4
+exit 0
+unit tests: 8 passed (all new platform::tests)
+  platform_capabilities_names_the_engine_for_every_platform_and_arch ... ok
+  platform_capabilities_reports_the_probed_acceleration ... ok
+  non_linux_stubs_advertise_no_unimplemented_features ... ok
+  linux_shape_matches_the_kvm_engine ... ok
+  current_platform_matches_the_compiled_target ... ok
+  capability_wire_names_are_stable ... ok
+  sysctl_flag_accepts_only_a_printed_one ... ok
+  whp_probe_requires_winhvplatform_in_system32 ... ok
+integration tests: 90 passed, 0 failed (block 3, chamber_devices 4, devices 22,
+disk_crypto 8, key 3, launch 7, launch_plan 2, linux_engine 5, loader 5, memory 7,
+net 8, ninep 3, sandbox 9, vcpu 4); doc-tests 0. Total 98 passed, 0 failed.
+
+$ cargo test -p dome-cli --lib -j4
+exit 0
+3 passed, 0 failed:
+  tests::platform_engine_record_renders_every_platform_shape ... ok
+  tests::doctor_toml_reports_a_linux_platform_engine_from_the_fixture ... ok
+  tests::doctor_human_reports_a_linux_platform_engine_from_the_fixture ... ok
+
+$ cargo test -p dome-cli --test m1_acceptance --test cli --test cli_contract -j4
+exit 0
+cli 2 passed, cli_contract 21 passed, m1_acceptance 5 passed; 0 failed.
+Existing doctor assertions were left unchanged and still pass.
+
+$ cargo clippy -p dome-engine -p dome-cli --all-targets -j4 -- -D warnings
+exit 0, no warnings in the workspace crates. (Cargo still prints an unrelated
+future-incompatibility note for proc-macro-error2 v2.0.1.)
+
+$ rustfmt --edition 2024 --check crates/dome-engine/src/{lib,platform,macos,windows}.rs crates/dome-cli/src/lib.rs
+exit 0 for every changed file.
+
+$ cargo run -q -p dome-cli -- doctor --format toml --fixtures tests/fixtures/linux-host
+tail of output:
+
+[platform_engine]
+host_os = "linux"
+host_arch = "x86_64"
+engine = "linux-kvm"
+hypervisor_available = true
+acceleration = "native-hypervisor"
+guest_arches = ["x86_64"]
+storage_modes = ["raw-sparse"]
+supports_gpio_apertures = true
+supports_file_apertures = true
+supports_display = false
+supports_cold_seals = false
+confidential_memory = "unavailable"
+enforces_iommu = true
+
+$ cargo run -q -p dome-cli -- doctor --format human --fixtures tests/fixtures/linux-host
+tail of output:
+
+platform engine: linux-kvm
+host os: linux
+host arch: x86_64
+hypervisor available: yes
+acceleration: native-hypervisor
+guest arches: x86_64
+storage modes: raw-sparse
+gpio apertures: yes
+file apertures: yes
+display: no
+cold seals: no
+confidential memory: unavailable
+iommu enforced: yes
+
+# Cross-target compilation status (honest)
+
+$ rustup target list --installed
+aarch64-unknown-linux-musl
+x86_64-unknown-linux-gnu
+x86_64-unknown-linux-musl
+
+No macOS or Windows target is installed. The PLAN checks
+`cargo check --target aarch64-apple-darwin` and `cargo check --target x86_64-pc-windows-msvc`
+were NOT run, and no target/toolchain was downloaded.
+
+Substitute typecheck only (not a real target build): a temporary crate under
+/tmp/dome-engine-crosscheck copied platform.rs, macos.rs and windows.rs plus a trimmed
+lib.rs with the cfg(target_os) module gates removed for macos/windows, and ran
+`cargo check --tests` and `cargo test --no-run` on the Linux host with CARGO_TARGET_DIR in
+/tmp. Result: Finished dev/test profile, 0 errors/warnings, and the unit-test binary compiled,
+so the cfg-gated files parsed and typechecked there, including their unit tests and Engine
+impls. This does NOT compile the actual
+aarch64-apple-darwin / x86_64-pc-windows-msvc targets, does not compile the
+cfg(target_os = "macos"/"windows") arms of platform::host_os, and does not run any
+macOS/Windows probe.
+
+# Network/cache note
+
+The first attempt at `CARGO_NET_OFFLINE=true cargo test -p dome-cli --lib` failed before
+compiling with:
+  error: failed to download `anstream v1.0.0` ... attempting to make an HTTP request,
+  but --offline was specified
+The local cargo cache (221 crates) lacked the clap/anstream graph. One run of
+`cargo test -p dome-cli --lib --locked` without CARGO_NET_OFFLINE fetched the already-
+locked dependencies (clap 4.6.7, clap_complete, anstream, anstyle*, etc.). All subsequent
+checks above ran with CARGO_NET_OFFLINE=true. No manifest or Cargo.lock content was
+changed by this work.
+
+# Limits and unverified behaviour
+- T44/T46 are at stub depth only: there is no macOS or Windows VMM, memory backend,
+  vCPU, interrupt controller, loader, or boot path. Neither engine can boot a chamber,
+  and no README or CLI text claims that it can. Both always return
+  EngineError::DeviceUnavailable from validate().
+- Real macOS/Windows runtime probes are unverified: only the pure parser / path helpers
+  are exercised on Linux. A host without an observable probe reports Unavailable.
+- Windows probe is DLL-presence only; WinHvPlatform.dll can exist while the Hypervisor
+  Platform optional feature or the hypervisor is disabled, so the result is conservative
+  (T46 must replace it with WHvGetCapability).
+- macOS probe shells out to /usr/sbin/sysctl for kern.hv_support (fallback
+  hw.optional.applehv) because no unsafe FFI or extra crate is used; a sandbox that
+  cannot run sysctl reports Unavailable.
+- Non-Linux platform_capabilities advertise no storage modes, apertures, display, cold
+  seals, confidential memory, or IOMMU until implemented; only the probed acceleration
+  and same-architecture guest shape are advertised.
+- Linux doctor platform record maps HostReport confidential/iommu into the capability
+  fields and uses kvm_device_readable as hypervisor_available; --fixtures therefore stays
+  deterministic. The rest of HostReport (dome-host-linux, out of scope) is unchanged and
+  remains Linux-oriented on macOS/Windows; the appended platform_engine record is the
+  platform-specific doctor section.
+- docs/cli-contract.md was not edited (out of scope). The TOML contract keeps
+  schema_version = 1 and adds [platform_engine] keys, which the contract permits as a
+  minor addition without renaming existing keys.
