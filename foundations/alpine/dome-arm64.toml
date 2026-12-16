@@ -1,0 +1,14 @@
+# An arm64 foundation from Alpine's aarch64 minirootfs.
+#
+# The Alpine release is pinned in crates/dome-cli/src/alpine.rs (3.25.0). The archive is fetched
+# into ~/.cache/dome/bases/ and checked against the digest Alpine publishes beside it before it
+# reaches an image; see README.md.
+
+[foundation]
+name = "dome/alpine-arm64"
+init = "sentinel"
+static_linking = true
+arch = "aarch64"
+base = "alpine"
+# The arm64 kernel profile (kernels/dome-minimal-arm64.fragment), installed under this name.
+kernel = "dome-minimal-arm64"

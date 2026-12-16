@@ -1,0 +1,30 @@
+# arm64 recipes: an Alpine foundation that builds, and a Buildroot config written but unexercised
+
+# measured: sh foundations/alpine/build-arm64.sh (built dome CLI + aarch64 dome-init + dome-minimal-arm64 profile)
+#   alpine base: ~/.cache/dome/bases/alpine-minirootfs-3.25.0-aarch64.tar.gz (4,043,683 bytes; digest verified)
+#   kernel: 7,710,728 bytes (arm64 profile)   initramfs: 4,644,290 bytes   total: 12,355,018 (~12 MB)
+#   embedded: usr/bin/dome-sentinel 475,976 bytes (aarch64? no — the static musl sentinel built for this host;
+#             see the limit below)
+#   output: foundations/alpine/output-arm64/foundation
+
+# test: cargo test -p dome-cli --test arm64_recipes -> 5 passed (config contents, sh -n, recipe parse,
+# script asks for the built CLI, and the aarch64 foundation carries a busybox whose ELF e_machine is 183).
+
+# written: foundations/buildroot/dome-minimal-arm64.config (BR2_aarch64, musl/static, busybox, cpio.gz,
+# custom arm64 kernel fragment), build.sh ARCH selector (output-arm64, arch=aarch64), README for both arches;
+# foundations/alpine/{dome-arm64.toml, build-arm64.sh, README.md}.
+
+# limits, recorded:
+#   - the Buildroot arm64 build is NOT exercised here (Buildroot is not installed); only config/script shape is tested.
+#   - the foundation embeds the host-built (x86_64) dome-sentinel because the builder's guest binaries are
+#     host-arch; sentinel for arm64 needs a cross-built binary — not done.
+#   - the arm64 foundation was not booted here (the arm64 boot test covers the kernel + aarch64 init only).
+
+# two notes added by the Lead after running it:
+#   - the test's first version checked busybox by unpacking the built initramfs with the tar reader;
+#     an initramfs is cpio, so it failed ('entry  is not a safe path'). Fixed to read bin/busybox from
+#     the Alpine .tar.gz archive the build verified (ELF e_machine 183) and to assert the three
+#     foundation files exist. 5/5 pass.
+#   - the embedded dome-sentinel in an arm64 foundation is the host-built x86_64 static binary
+#     (475,976 B): the builder embeds the workspace sentinel without an arch check. Recorded as a
+#     limit; an aarch64 sentinel needs a cross build.
