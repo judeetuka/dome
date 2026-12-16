@@ -1,0 +1,21 @@
+# Raspberry Pi OS userland foundation
+
+# delivered: foundations/raspberry-pi/build.sh (script: pinned 2026-12-16 raspios_lite_arm64 trixie image,
+#   sha256 2e140981...; refuses mismatch; guestfish extracts /dev/sda2; assembles vmlinuz + initramfs.cpio.gz
+#   + foundation.toml; keeps/stubs vcgencmd & raspistill; writes /etc/dome/raspberry-pi marker;
+#   checks aarch64 ELF of init and arm64 magic of kernel), README.md, tests/raspberry_pi_recipe.rs.
+
+# measured:
+#   image downloaded to ~/.cache/dome/bases: 559,968,624 bytes; sha256 verified by the script.
+#   build attempted: decompressed the image, guestfish extracted /dev/sda2, then tar -xf into rootfs
+#     failed: 'tar: ./usr/lib/firmware/...: Cannot write: Disk quota exceeded' — host quota, mid-firmware.
+#   -> the Pi foundation was NOT built and NOT booted here.
+#   tests: cargo test -p dome-cli --test raspberry_pi_recipe -> 3 passed (script parses; checksum
+#     mismatch refused in a real run with a fake image; README states 'No full board emulation' and
+#     GPIO proxying, and says the build has not been done).
+
+# QEMU hint from the user (unused here): a Pi VM lives under /run/media/iam/tR/vm/rpi, via
+#   fish alias `pivm --drive-direct /run/media/iam/tR/vm/rpi`.
+
+# to finish: free space/quota for the ~3.5 GiB rootfs (or run ./build.sh on a host with room), then
+#   boot the produced arm64 foundation. No board emulation is claimed.
