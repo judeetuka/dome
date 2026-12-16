@@ -27,6 +27,8 @@ pub const FOUNDATION_INITRAMFS: &str = "initramfs.cpio.gz";
 
 /// Where a workload embedded in an image is placed.
 pub const EMBEDDED_WORKLOAD: &str = "workload";
+/// Where the static sentinel is placed when the workspace has built one.
+pub const SENTINEL: &str = "usr/bin/dome-sentinel";
 
 /// What to build.
 /// A number no other build in this process has used.
@@ -356,6 +358,31 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
             .map_err(|error| error.to_string())?;
     }
 
+    // The sentinel a chamber runs to answer its host: a heartbeat, a filesystem freeze and a
+    // clean shutdown. It is optional - a foundation is still buildable and bootable without it -
+    // so a missing binary is skipped rather than failing the build, and a file that is not a
+    // static ELF is not shipped as if it were one.
+    let mut embedded_sentinel = None;
+    if let Some(sentinel) = default_sentinel() {
+        if let Ok(bytes) = fs::read(&sentinel) {
+            if dome_config::installer::is_static_elf(&bytes).unwrap_or(false) {
+                for directory in ["usr", "usr/bin"] {
+                    if !image.contains(directory) {
+                        image
+                            .add(Entry::directory(directory))
+                            .map_err(|error| error.to_string())?;
+                    }
+                }
+
+                let size = bytes.len();
+                image
+                    .add(Entry::executable(SENTINEL, bytes))
+                    .map_err(|error| error.to_string())?;
+                embedded_sentinel = Some(size);
+            }
+        }
+    }
+
     // A share of the host, if the recipe asks for one. Resolved here, once, against the recipe:
     // ".", "~/work" and "/srv/project" all become one absolute directory, which the launch records.
     // The image itself only learns where to mount.
@@ -539,6 +566,9 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
     report.push_str(&format!("  kernel:    {} bytes\n", kernel_bytes.len()));
     report.push_str(&format!("  initramfs: {} bytes\n", archive.len()));
     report.push_str(&format!("  init:      {}\n", init.display()));
+    if let Some(bytes) = embedded_sentinel {
+        report.push_str(&format!("  sentinel:  {SENTINEL} ({bytes} bytes)\n"));
+    }
     report.push_str(&format!("  profile:   {}\n", recipe.kernel));
     report.push_str(&format!(
         "  total:     {} bytes\n",
@@ -555,6 +585,13 @@ pub fn build(options: &BuildOptions) -> Result<String, String> {
 pub fn default_fetcher() -> Option<PathBuf> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let path = workspace.join("target/x86_64-unknown-linux-musl/release/dome-fetch");
+    path.is_file().then_some(path)
+}
+
+/// The static sentinel shipped with the workspace, if it has been built.
+pub fn default_sentinel() -> Option<PathBuf> {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let path = workspace.join("target/x86_64-unknown-linux-musl/release/dome-sentinel");
     path.is_file().then_some(path)
 }
 

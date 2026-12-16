@@ -35,3 +35,6 @@ workspace = true
 flate2 = "1"
 dome-net = { path = "../dome-net" }
 dome-image = { path = "../dome-image" }
+# Driving the sentinel and display crates from the M6 integration test.
+dome-display = { path = "../dome-display" }
+dome-guest-agent = { path = "../dome-guest-agent" }

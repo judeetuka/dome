@@ -1,0 +1,97 @@
+# T37 - M6 integration tests
+# date: 2026-12-16T15:26:07Z
+#
+# files changed:
+#   crates/dome-cli/src/foundation_build.rs   embed a static sentinel at usr/bin/dome-sentinel and report it
+#   crates/dome-cli/tests/m6_integration.rs   new; 4 integration tests
+#   crates/dome-cli/Cargo.toml                dev-dependencies: dome-display, dome-guest-agent (test-only)
+#   Cargo.lock                                cargo-generated from the dev-dependencies above
+#   evidence/task-37-m6-tests.txt             this file
+#
+# NOTE (scope): the task listed foundation_build.rs, the new m6 test and this evidence file.
+# crates/dome-cli/Cargo.toml had to gain TWO DEV-DEPENDENCIES for the test harness: test c cannot
+# name dome_display::RfbServer and test b uses dome_guest_agent protocol types otherwise. No
+# production dependency changed; the [dependencies] section is untouched. Cargo.lock records the
+# same two dev-dependencies under the dome-cli package.
+#
+# artifacts this run used (workspace-relative, built by the workspace cargo):
+#   cargo build --release --target x86_64-unknown-linux-musl -p dome-init -p dome-guest-agent
+#   Finished `release` profile [optimized] target(s) in 14.41s
+#   target/x86_64-unknown-linux-musl/release/dome-init      520888 bytes  static-pie ELF
+#   target/x86_64-unknown-linux-musl/release/dome-sentinel  475976 bytes  static-pie ELF
+#   (foundation builder embeds the sentinel when it exists and is a static ELF; a missing one is
+#    skipped quietly, so a foundation build does not fail for it)
+#
+# command 1:
+#   HOME=/home/iam CARGO_NET_OFFLINE=true cargo test -p dome-cli --test m6_integration -j4
+# measured:
+running 4 tests
+test vnc_rfb_handshake_integration ... ok
+test host_and_guest_sentinel_speak ... ok
+test an_alpine_or_default_foundation_contains_the_sentinel ... ok
+test a_sentinel_freeze_reaches_a_sealed_artifact ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+#
+#   what each test proves:
+#   - an_alpine_or_default_foundation_contains_the_sentinel: builds the default foundation from the
+#     recipe (init = "sentinel", static_linking = true) with the dome-minimal profile resolved from
+#     a scratch kernel root; asserts the report carries
+#     "sentinel:  usr/bin/dome-sentinel (475976 bytes)" and that the decompressed initramfs has an
+#     entry named usr/bin/dome-sentinel carrying the built binary's exact bytes.
+#   - host_and_guest_sentinel_speak: spawns the release dome-sentinel with --transport stdio
+#     (stdin/stdout pipes) and drives it through dome_supervisor::sentinel::SentinelHost over a
+#     UnixStream pair bridged to the pipes, with a 5s read timeout. Asserts CapabilityAnnounce
+#     name "dome-sentinel", protocol_version 1, capabilities == FilesystemFreeze bit; a Heartbeat
+#     arrives and flips the advisory state to Alive; FreezeRequest id 7 gets FreezeComplete id 7
+#     ok true and retires the pending request; ShutdownRequest makes the child exit 0 within 5s.
+#   - a_sentinel_freeze_reaches_a_sealed_artifact: asks the real guest for a freeze, records its
+#     detail in a seal, creates it with dome_image::seal::write_seal (suite 2, Ed25519 + ML-DSA),
+#     reads it back with read_seal, and asserts the freeze answer, chamber section, protection
+#     tier (UNPROTECTED) and degraded flag survive the round trip.
+#   - vnc_rfb_handshake_integration: starts RfbServer on 127.0.0.1:0, connects a TcpStream, does
+#     the full RFB 3.8 handshake (version, security type None, ClientInit, ServerInit 4x3 "Dome"),
+#     sends SetEncodings [Raw] and FramebufferUpdateRequest, asserts a FramebufferUpdate with one
+#     Raw rectangle of the framebuffer size and 4*3*4 pixel bytes arrives, then stops the server.
+#
+# command 2:
+#   HOME=/home/iam CARGO_NET_OFFLINE=true cargo test -p dome-cli --test foundation_build -j4
+# measured:
+running 10 tests
+test a_missing_profile_names_the_command_that_fixes_it ... ok
+test packages_alone_are_enough_to_require_installation ... ok
+test a_recipe_with_packages_finds_the_static_fetcher_itself ... ok
+test a_dynamic_fetcher_is_refused_because_it_would_depend_on_the_host ... ok
+test importing_something_that_is_not_a_kernel_is_refused ... ok
+test installed_profiles_are_listed ... ok
+test a_recipe_becomes_a_foundation_directory ... ok
+test a_foundation_builds_without_being_given_a_kernel ... ok
+test a_static_fetcher_puts_the_bootstrap_into_the_image ... ok
+test a_built_foundation_boots_as_a_chamber ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.71s
+#
+# command 3:
+#   HOME=/home/iam CARGO_NET_OFFLINE=true cargo test -p dome-guest-agent -p dome-supervisor -p dome-display -j4
+# measured: 108 passed; 0 failed; 0 ignored (3 doc-test harnesses run 0 tests)
+#   dome-display:        unittests 7, display_aperture 1, rfb_server 6              = 14
+#   dome-guest-agent:    protocol 12, sentinel 8, sentinel_binary 2, sentinel_contract 1 = 23
+#   dome-supervisor:     unittests 5, cgroup 6, chamber 8, chamber_record 1,
+#                        lifecycle 7, network 8, registry 6, relay 8, restart 13,
+#                        sentinel 5, sentinel_frames 4                             = 71
+#   total 14 + 23 + 71 = 108
+#
+# limits (honest gaps):
+#   - vsock end-to-end is NOT exercised: the engine has no virtio-vsock device, so the binary's
+#     default vsock transport cannot connect to a host. The cross-process test runs the stdio
+#     transport; the host/guest exchange is real (separate OS process, real pipes) and the guest's
+#     protocol logic and host handler both run unmodified.
+#   - Where a workspace artifact is absent the tests print an eprintln skip reason and return,
+#     matching other tests in this repo. In this run dome-init and dome-sentinel were both built,
+#     so the skips did not trigger.
+#   - The foundation test installs the fixture kernel tests/fixtures/kernel/vmlinuz-virt under the
+#     name "dome-minimal" in a scratch kernel root; it does not read the operator's kernel store.
+#   - The VNC test is loopback-only Raw encoding with no external VNC client; it drives the wire
+#     protocol directly, like crates/dome-display/tests/rfb_server.rs.
+#   - The seal test seals a small state bundle carrying the guest's freeze answer; it is not a full
+#     chamber memory snapshot/capture pipeline.
