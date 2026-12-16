@@ -3,7 +3,8 @@
 //! A seal is a `.dome` container whose payload is a bundle of named sections. Metadata
 //! travels inside the same envelope as the binary state, so the chamber id, the foundation
 //! and the captured memory are all covered by one signature, and nothing about the seal is
-//! stored outside it. That is what makes it portable to another host.
+//! stored outside it. A seal is not portable to another host or engine: opening it needs the
+//! same engine, the same architecture, the same key, and a foundation with the same measurement.
 
 use crate::FoundationManifest;
 use crate::bundle::Bundle;

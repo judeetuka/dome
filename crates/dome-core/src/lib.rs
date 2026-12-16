@@ -1,3 +1,33 @@
+//! The domain vocabulary every other crate shares.
+//!
+//! Types here are deliberately small, validated at construction, and free of I/O or policy
+//! beyond what the name says:
+//!
+//! - identity and size: `FoundationName`, `ChamberId`, `MemorySize`, `StorageSize`, `CpuCount`,
+//!   `ResourceLimits`;
+//! - a chamber's shape: `CellSpec` holds a foundation, limits, `PortMap` publications, an
+//!   `EgressPolicy`, a `DisplayMode` and an `AperturePolicy` (`FileAperture`, `GpioAperture`,
+//!   `DeviceAccess`);
+//! - errors: `DomeError` is the validation error type shared by constructors.
+//!
+//! The `tar` module is the one exception to "no I/O": it reads a tar archive (and gzip around
+//! it) because an installer unpacks one and a base image arrives as one.
+//!
+//! # Example
+//!
+//! ```no_run
+//! use dome_core::{CellSpec, CpuCount, FoundationName, MemorySize, ResourceLimits, StorageSize};
+//!
+//! let foundation = FoundationName::new("dome/minimal").expect("a non-empty name");
+//! let limits = ResourceLimits::new(
+//!     MemorySize::from_mib(128).expect("non-zero memory"),
+//!     StorageSize::from_mib(256).expect("non-zero storage"),
+//!     CpuCount::new(1).expect("at least one cpu"),
+//! );
+//! let cell = CellSpec::new(foundation, limits);
+//! assert_eq!(cell.foundation().as_str(), "dome/minimal");
+//! ```
+
 use std::num::{NonZeroU16, NonZeroU64};
 
 use thiserror::Error;

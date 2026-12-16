@@ -1,3 +1,37 @@
+//! The `dome` command line: one binary, subcommand-first.
+//!
+//! `Cli` is the clap grammar; `run` parses an argument vector and dispatches, and `run_from_env`
+//! is what `main` calls. Both return a printable string on success and a `CliError` carrying the
+//! stable exit code documented in `docs/cli-contract.md` (2 usage, 3 validation, 4 host
+//! capability missing, 5 engine failure).
+//!
+//! The library half is the implementation behind the verbs:
+//!
+//! - `doctor` is a read-only host capability report from `dome-host-linux`.
+//! - `run`, `stop` and `ps` are chamber lifecycle over `dome-supervisor` and `dome-engine`.
+//! - `release`, `keygen`, `inspect`, `export` and `import` are the signed, encrypted artifact
+//!   loop over `dome-image` and `dome-crypto`.
+//! - `build`, `base`, `kernel` and `shell` build foundations from recipes, kernel profiles,
+//!   shell profiles and distribution bases.
+//! - `foundation info|list|commit|prune` read the container header and manage the
+//!   content-addressed foundation store.
+//!
+//! The crate also owns the pieces a build needs that are not a library concern: the ext2
+//! formatter, the initramfs builder, the device-tree writer, identity and trust-store
+//! resolution, the measurement hash a sealed disk binds to, and `dome-obfuscation` string
+//! hygiene for the release binary.
+//!
+//! # Example
+//!
+//! ```text
+//! dome doctor --format toml
+//! dome validate tests/fixtures/valid.cell.toml
+//! dome keygen --out keys
+//! dome release --cell app.cell.toml --keys keys --output app.dome
+//! dome inspect app.dome --keys keys
+//! dome run app.cell.toml
+//! ```
+
 use std::env;
 use std::path::{Path, PathBuf};
 

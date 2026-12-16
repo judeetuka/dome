@@ -4,16 +4,17 @@
 //! framing around ciphertext produced by `dome-crypto`.
 //!
 //! ```text
-//! Header prefix (24 bytes):
+//! Header prefix (25 bytes):
 //!   [0..4]    magic            DOME
 //!   [4..8]    version          u32 LE
 //!   [8..12]   manifest_length  u32 LE
-//!   [12..24]  manifest_nonce   [u8; 12]
+//!   [12]      suite            u8 (1 = X25519+ML-KEM-768, 2 = hybrid)
+//!   [13..25]  manifest_nonce   [u8; 12]
 //! Body:
 //!   manifest ciphertext        [manifest_length]
 //!   chunk_count                u32 LE
 //!   chunk table                chunk_count x 60 bytes
-//!   signature                  [u8; 64]
+//!   signature                  [signature_len_for_suite(suite)] (64 for suite 1, 3309 for suite 2)
 //! ```
 //!
 //! Every field is fixed width. There is no length-prefixed or variable-length encoding, so a

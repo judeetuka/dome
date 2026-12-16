@@ -1,3 +1,31 @@
+//! The native engine: a Linux KVM back end, device model, and platform capability probes.
+//!
+//! `Engine` is the platform seam (`capabilities`, `validate`); `EngineCapabilities` reports what
+//! a host offers (host OS and architecture, acceleration, storage modes, display, apertures,
+//! cold seals, `ConfidentialMemory`, IOMMU). `LinuxEngine` implements it over KVM; `macos` and
+//! `windows` are compiled only on those platforms and currently probe and refuse every launch;
+//! `platform` holds the shared shapes so all three can be tested on Linux. `LaunchPlan` names
+//! one chamber to validate, and `EngineError` separates a missing device from an engine fault.
+//!
+//! The modules that turn a launch into a running guest:
+//!
+//! - `loader`, `boot` and `memory` read a bzImage, build the zero page and own guest RAM;
+//! - `vcpu`, `cpuid` and `launch` run vCPUs with a deny-by-default CPUID and a typed exit loop;
+//! - `sandbox` is the process cage (user/mount/net namespaces, Landlock, seccomp, no_new_privs,
+//!   non-dumpable, no core dumps) and `launch` enforces the ordering it requires;
+//! - `devices` is the pinned model: 16550 UART, CMOS RTC, virtio-mmio transport, virtio-blk,
+//!   virtio-net and virtio-9p, with a virtqueue every backend reads through guest memory;
+//! - `ninep` and `gpio` are the file-aperture server and the GPIO broker;
+//! - `disk_crypto` and `key` encrypt a chamber disk unit by unit under a hybrid
+//!   X25519 + ML-KEM-768 wrapped key, optionally bound to the chamber measurement.
+//!
+//! # Example
+//!
+//! ```text
+//! dome doctor --format toml     # reports the host through EngineCapabilities
+//! dome run app.cell.toml        # LinuxEngine::open() then launch(...)
+//! ```
+
 use dome_core::{CellSpec, ChamberId};
 
 /// Errors raised while preparing or running a chamber on a platform engine.

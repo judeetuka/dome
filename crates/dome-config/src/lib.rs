@@ -1,3 +1,39 @@
+//! Blueprint and recipe schemas, parsed with serde and validated before anything runs.
+//!
+//! `Blueprint` is the typed form of a `.cell.toml`: a `dome_core::CellSpec` plus the
+//! `dome_device::DeviceAperturePolicy` declared in `[[apertures.pci]]` and `[[apertures.usb]]`.
+//! `from_toml` and `to_toml` share one schema, so they cannot drift. `ConfigError` is reported
+//! per field and `Blueprint::validate` returns every fault at once rather than the first.
+//!
+//! Modules cover the rest of the configuration surface:
+//!
+//! - `foundation_recipe`: what a foundation contains - release and build packages, pins, shell,
+//!   init, static linking, base, installer, disk sealing and shares.
+//! - `include`: config files that include others, with includes applied first and lists
+//!   concatenated; cycles are refused.
+//! - `installer`: where a chamber's packages come from, which is the chamber itself and never
+//!   the host.
+//! - `stack`: a `.stack.toml` group of services, their ordering and dependency checks.
+//!
+//! # Example
+//!
+//! ```no_run
+//! use dome_config::Blueprint;
+//!
+//! let text = r#"
+//! [cell]
+//! foundation = "dome/minimal"
+//!
+//! [limits]
+//! memory_mib = 128
+//! storage_mib = 256
+//! cpus = 1
+//! "#;
+//!
+//! let blueprint = Blueprint::from_toml(text).expect("a parsable blueprint");
+//! blueprint.validate().expect("a valid blueprint satisfies every rule");
+//! ```
+
 pub mod foundation_recipe;
 pub mod include;
 pub mod installer;

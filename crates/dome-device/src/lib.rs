@@ -1,3 +1,25 @@
+//! Device discovery vocabulary and the declarations an aperture policy keeps.
+//!
+//! The types are data, not probing: `dome-host-linux` reads sysfs and produces `DeviceCandidate`
+//! values, while `DeviceAperturePolicy` is the declarative side a blueprint fills in.
+//!
+//! - `DeviceClass` classifies a PCI candidate; `PassthroughReadiness` says whether an IOMMU
+//!   group makes it usable, and never guesses.
+//! - `DeviceCandidate` pairs a class and a sysfs path with that readiness.
+//! - `PciAperture` and `UsbAperture` name a device a chamber may be granted; `DeviceAperturePolicy`
+//!   collects them and always requires explicit opt-in (`require_explicit_opt_in`), because a
+//!   device that can DMA over chamber memory is never enabled by merely listing it.
+//!
+//! # Example
+//!
+//! ```no_run
+//! use dome_device::{DeviceAperturePolicy, PciAperture};
+//!
+//! let policy = DeviceAperturePolicy::new()
+//!     .with_pci(PciAperture::new(0x10de, 0x2684, 12, "/dev/vfio/12"));
+//! assert!(policy.require_explicit_opt_in());
+//! ```
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum DeviceClass {
     Gpu,

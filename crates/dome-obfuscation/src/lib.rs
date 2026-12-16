@@ -1,3 +1,18 @@
+//! String obfuscation for release binaries: anti-strings hygiene, never a security boundary.
+//!
+//! The `obfstr!` macro masks a string literal at compile time using a key derived from its file,
+//! line and column, and `reveal` recovers it at runtime. `derive_key`, `mask` and `reveal` are
+//! the pieces. The scheme is deliberately simple and reversible by anyone who reads this file:
+//! it keeps a literal out of `strings` output, nothing more. Never use it for secrets,
+//! credentials or anything whose discovery matters.
+//!
+//! # Example
+//!
+//! ```no_run
+//! let marker = dome_obfuscation::obfstr!("dome-internal-release-marker:v1");
+//! assert!(marker.starts_with("dome-internal"));
+//! ```
+
 pub const fn derive_key(file: &str, line: u32, column: u32) -> u8 {
     let bytes = file.as_bytes();
     let mut index = 0;

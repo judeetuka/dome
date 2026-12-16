@@ -1,11 +1,25 @@
-//! Fetch a file over HTTPS, from inside a chamber.
+//! Fetch, unpack and install from inside a chamber, with no host binaries.
 //!
-//! This exists so a chamber can install software without the host: it downloads its own package
-//! manager, and that manager then installs what the recipe asked for. The host contributes no
-//! binaries at all past the kernel and the init.
+//! This is the static binary a foundation carries so a chamber can install software without
+//! borrowing anything from the host: it reaches a name through the user-mode network, opens a
+//! TCP connection and a TLS session (`ureq` with `rustls`), and either saves the bytes or
+//! unpacks a release archive with Dome's own tar/gzip reader. `--install` resolves the latest
+//! mise release, reads the publisher's SHA-256 and verifies the archive before unpacking it
+//! under a prefix; no vendor install script is executed.
 //!
-//! Static by construction. A dynamically linked fetcher would need the host's C library inside
-//! the chamber, which is the dependency this whole arrangement exists to avoid.
+//! It is static by construction: a dynamically linked fetcher would need the host's C library
+//! inside the chamber, which is the dependency this arrangement exists to avoid. Diagnostics go
+//! to stderr and to `/tmp/dome-fetch.trace`, because a chamber cannot rely on having a console.
+//!
+//! # Usage
+//!
+//! ```text
+//! dome-fetch <url> <destination>          save what the URL returns
+//! dome-fetch --unpack <url> <directory>   fetch and unpack a release archive
+//! dome-fetch --install <prefix>           install the latest mise release, digest-verified
+//! dome-fetch --get <url>                  fetch and print the size and SHA-256
+//! dome-fetch --dns-probe                  ask the resolver one raw question
+//! ```
 
 mod install;
 use dome_core::tar;

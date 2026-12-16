@@ -1,0 +1,135 @@
+T54 — crate-level docs + SECURITY.md — evidence
+date: 2026-12-16
+repo: /home/iam/devcode/projects/playground/dome
+environment: HOME=/home/iam CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=1
+
+== Deliverables ==
+1. //! header doc comments at the top of every crate entry file (19 crates).
+   lib.rs for library crates; main.rs for bin-only crates (dome-fetch, dome-init, dome-userland).
+   Doc comments only — verified against HEAD: stripping the leading //! block leaves the file
+   byte-identical. No code, Cargo.toml, test, foundation or rules file was touched.
+2. crates/dome-crypto/SECURITY.md (new): every primitive and its source crate, key management
+   model, what is / is not protected, including the accuracy correction that CLI release/export
+   still wrap file keys with age X25519 while the hybrid suite-2 wrap is only implemented/tested.
+3. crates/dome-image/SECURITY.md (rewritten): .dome format security properties, compress-then-
+   encrypt, seal at-rest vs runtime model, seals not portable across engines/hosts/architectures,
+   no migration promise, export package rules, known limits.
+
+== Header presence (all 19 crates) ==
+dome-asm           src/lib.rs   header_lines=17 fences=2 balanced=true
+dome-cli           src/lib.rs   header_lines=33 fences=2 balanced=true
+dome-config        src/lib.rs   header_lines=35 fences=2 balanced=true
+dome-core          src/lib.rs   header_lines=29 fences=2 balanced=true
+dome-crypto        src/lib.rs   header_lines=32 fences=2 balanced=true
+dome-device        src/lib.rs   header_lines=21 fences=2 balanced=true
+dome-display       src/lib.rs   header_lines=20 fences=2 balanced=true
+dome-engine        src/lib.rs   header_lines=27 fences=2 balanced=true
+dome-fetch         src/main.rs  header_lines=22 fences=2 balanced=true
+dome-guest-agent   src/lib.rs   header_lines=20 fences=2 balanced=true
+dome-host-linux    src/lib.rs   header_lines=20 fences=2 balanced=true
+dome-image         src/lib.rs   header_lines=34 fences=2 balanced=true
+dome-init          src/main.rs  header_lines=18 fences=2 balanced=true
+dome-net           src/lib.rs   header_lines=23 fences=2 balanced=true
+dome-obfuscation   src/lib.rs   header_lines=14 fences=2 balanced=true
+dome-plugin        src/lib.rs   header_lines=18 fences=2 balanced=true
+dome-supervisor    src/lib.rs   header_lines=25 fences=2 balanced=true
+dome-test-utils    src/lib.rs   header_lines=10 fences=0 balanced=true
+dome-userland      src/main.rs  header_lines=17 fences=2 balanced=true
+
+== Doc-only check (HEAD content vs working tree after stripping the leading //! block) ==
+crates/dome-asm/src/lib.rs: rest_identical=true
+crates/dome-cli/src/lib.rs: rest_identical=true
+crates/dome-config/src/lib.rs: rest_identical=true
+crates/dome-core/src/lib.rs: rest_identical=true
+crates/dome-crypto/src/lib.rs: rest_identical=true
+crates/dome-device/src/lib.rs: rest_identical=true
+crates/dome-display/src/lib.rs: rest_identical=true
+crates/dome-engine/src/lib.rs: rest_identical=true
+crates/dome-fetch/src/main.rs: rest_identical=true
+crates/dome-guest-agent/src/lib.rs: rest_identical=true
+crates/dome-host-linux/src/lib.rs: rest_identical=true
+crates/dome-image/src/lib.rs: rest_identical=true
+crates/dome-init/src/main.rs: rest_identical=true
+crates/dome-net/src/lib.rs: rest_identical=true
+crates/dome-obfuscation/src/lib.rs: rest_identical=true
+crates/dome-plugin/src/lib.rs: rest_identical=true
+crates/dome-supervisor/src/lib.rs: rest_identical=true
+crates/dome-test-utils/src/lib.rs: rest_identical=true
+crates/dome-userland/src/main.rs: rest_identical=true
+
+== cargo doc / cargo check ==
+NOT RUN in this pass, deliberately, per the task instruction to skip heavy cargo when RAM is
+tight. Measured on the host before deciding: MemAvailable ~1.7 GiB of 15.7 GiB, and
+target/debug/deps is absent, so `cargo check`/`cargo doc` would have started a full debug
+dependency build (aws-lc-sys, KVM crates, age, rustls...) under a harness that has been
+restarting. The changes are //! comments only; no Rust tokens other than comments changed.
+
+Substitute parse/format check: rustfmt (the toolchain's parser) was run over all 19 edited
+entry files:
+  $ rustfmt --check --edition 2024 <19 entry files>
+  exit 1. All reported diffs are pre-existing formatting drift in files this task did not
+  edit: crates/dome-config/src/foundation_recipe.rs:792, :1174 and
+  crates/dome-engine/src/ninep.rs:125 (rustfmt follows `mod` into child modules). No diff
+  was reported in any of the 19 edited entry files; every edited file parsed.
+
+Remaining QA step for a host with RAM: `cargo doc --no-deps` and `cargo check -p <crate>-j1`
+(the plan's QA scenario). The header content is plain //! prose with balanced ```text /
+```no_run fences and no intra-doc links, so no rustdoc link-resolution warnings are expected.
+
+== Scope check (git status / diff) ==
+Modified (20): 19 crate entry files + crates/dome-image/SECURITY.md
+New: crates/dome-crypto/SECURITY.md, docs/changelog.md, evidence/task-54-docs.txt,
+     evidence/task-58-changelog.txt
+Pre-existing untracked files left alone: crates/dome-cli/tests/m8_doctor.rs,
+     crates/dome-engine/tests/m8_integration.rs, evidence/task-48-m8-tests.txt
+
+== git diff --stat (at the time of writing) ==
+crates/dome-asm/src/lib.rs         |  18 +++
+ crates/dome-cli/src/lib.rs         |  34 ++++
+ crates/dome-config/src/lib.rs      |  36 +++++
+ crates/dome-core/src/lib.rs        |  30 ++++
+ crates/dome-crypto/src/lib.rs      |  35 +++-
+ crates/dome-device/src/lib.rs      |  22 +++
+ crates/dome-display/src/lib.rs     |  21 +++
+ crates/dome-engine/src/lib.rs      |  28 ++++
+ crates/dome-fetch/src/main.rs      |  26 ++-
+ crates/dome-guest-agent/src/lib.rs |  21 +++
+ crates/dome-host-linux/src/lib.rs  |  21 +++
+ crates/dome-image/SECURITY.md      | 317 +++++++++++++++++++++++++++++--------
+ crates/dome-image/src/lib.rs       |  35 ++++
+ crates/dome-init/src/main.rs       |  19 ++-
+ crates/dome-net/src/lib.rs         |  22 +++
+ crates/dome-obfuscation/src/lib.rs |  15 ++
+ crates/dome-plugin/src/lib.rs      |  19 +++
+ crates/dome-supervisor/src/lib.rs  |  26 +++
+ crates/dome-test-utils/src/lib.rs  |  10 +-
+ crates/dome-userland/src/main.rs   |  19 ++-
+ 20 files changed, 689 insertions(+), 85 deletions(-)
+
+== SECURITY.md checks ==
+crates/dome-crypto/SECURITY.md: lines=214 code_fences=0 balanced=true
+  terms: ml-kem=true x25519=true aws-lc-rs=true age=true compress=false at rest=false runtime=false portab=true migration=false protected=true
+crates/dome-image/SECURITY.md: lines=268 code_fences=2 balanced=true
+  terms: ml-kem=true x25519=true aws-lc-rs=true age=true compress=true at rest=true runtime=true portab=true migration=true protected=true
+
+== Notes ==
+- The updated dome-image/SECURITY.md corrects the previous claim that seal file keys are
+  wrapped with X25519+ML-KEM-768: `dome release`/`dome export` call `wrap_file_key` (age X25519).
+  The hybrid primitive exists in dome-crypto::pq and is tested, but grep shows no non-test
+  caller of suite2_wrap/suite2_unwrap.
+- The same check found two stale in-code sentences outside this task's scope (left untouched):
+  crates/dome-image/src/seal.rs module doc says a seal is 'portable to another host', and
+  crates/dome-image/src/format.rs doc block says the header prefix is 24 bytes with the nonce
+  at [12..24]; the code uses 25 bytes with the suite byte at [12] and nonce at [13..25].
+- No git add/commit was run.
+
+== Term-check clarification ==
+The compress / at-rest / runtime / portability / migration term check above is the checklist for
+crates/dome-image/SECURITY.md (all true there). crates/dome-crypto/SECURITY.md covers its own
+requirements instead: every primitive and source crate (ml-kem, x25519-dalek, aws-lc-rs, age
+present), key management, and what is / is not protected (its wording is 'At-rest confidentiality'
+and 'Running guest memory').
+
+== Whitespace check ==
+git diff --check: (clean)
+New files trailing-whitespace scan: none

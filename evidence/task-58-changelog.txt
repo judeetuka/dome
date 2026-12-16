@@ -1,0 +1,71 @@
+T58 — changelog + release notes — evidence
+date: 2026-12-16
+repo: /home/iam/devcode/projects/playground/dome
+environment: HOME=/home/iam CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=1
+
+== Deliverable ==
+docs/changelog.md (new): M1-M9 grouped changelog plus Wave 0, cross-cutting additions and
+release notes / known limits. No project-root file was added.
+
+== Sources used (no invention) ==
+- git log --format='%h %ad %s' --date=short (119 commits; 2026-06-24 scaffolds, 2026-11-21..
+  2026-12-16 M1-M9 work).
+- evidence/: task-3..task-9 (M1), task-10..task-14 and task-68 (M2), task-16..task-21 and
+  task-63 (M3), task-22..task-28, task-64, task-69 (M4), task-29..task-32, task-71,
+  task-73..task-76, task-83, task-84 (M5/network), task-33..task-37 (M6), task-38..task-42
+  (M7), task-43..task-48 (M8), task-49..task-51 and task-65 (M9), task-77, task-80, task-81*
+  (cross-cutting).
+- PLAN.md: milestone task lists (waves section), Revision 2 section 4 (size/compress rule)
+  and section 5 (portability matrix), T66, T68 notes, and the debugging/limits paragraphs.
+- Source inspection to confirm actual CLI verbs and paths: crates/dome-cli/src/lib.rs
+  `Commands` enum (doctor, validate, run, stop, ps, release, base, kernel, shell, keygen,
+  export, import, inspect, build, foundation, completions), release.rs, packaging.rs,
+  foundation_build.rs, measurement.rs; crates/dome-image/src/*; crates/dome-engine/src/*;
+  crates/dome-guest-agent/src/*; crates/dome-net/src/*; Cargo.lock.
+
+== Stale tracking note ==
+PLAN.md's top status table still marks M5-M9 as 'not started' and says '427 tests'; that
+table is stale against the code, the git history and evidence/. The changelog follows the
+code and evidence; the status table was not edited (out of this task's scope).
+
+== Changelog headings ==
+# Changelog
+## Wave 0 - risk retirement and decisions
+## M1 - Blueprint, validation, CLI and CI
+## M2 - The `.dome` format and cryptography
+## M3 - Linux KVM engine
+## M4 - Chamber lifecycle
+## M5 - Foundation builder and in-chamber installation
+## M6 - Sentinel protocol and display
+## M7 - Hardware apertures
+## M8 - macOS and Windows capability detection
+## M9 - ARM64 foundations
+## Cross-cutting additions
+## Release notes and known limits
+
+== Structural checks ==
+all milestones present: true
+line count: 293
+TODO/TBD markers: none
+mentions 'not implemented' / limits: true
+
+== Claims checked against code/evidence before writing ==
+- Commands named in the changelog exist in the `dome` CLI dispatch; `dome seal` and
+  `dome export <chamber-id>` from docs/cli-contract.md are NOT implemented forms and are not
+  listed as features. Actual forms in the tree: `dome release --cell ...`, `dome export
+  <artifact>`, `dome import <package>`, `dome inspect <artifact>`.
+- `dome build` writes a foundation *directory* (kernel, initramfs.cpio.gz, foundation.toml,
+  optional disk), not a `.foundation.dome` file; the changelog does not claim a
+  `.foundation.dome` is produced, and M2 describes the container itself.
+- Suite-2 hybrid key wrapping (suite2_wrap) has no non-test caller; the CLI wraps release/
+  export file keys with age X25519 (wrap_file_key). The changelog states this in M2 and in
+  the release notes rather than claiming post-quantum confidentiality for releases.
+- Sentinel, RFB, 9P, GPIO, PCI/USB, cgroups, store, restart, release models, kernel profiles,
+  base/shell/userland, network path, arm64, QEMU-TCG boot, Raspberry Pi status and unbuilt
+  Buildroot are taken from the evidence files named above.
+- Open items at the end (T55, T56, T57, T66, T67) match PLAN.md's unticked tasks.
+
+== git status for this deliverable ==
+?? docs/changelog.md
+
+docs/changelog.md is untracked/new; no git add or commit was run.

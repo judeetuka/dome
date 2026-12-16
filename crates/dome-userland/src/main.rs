@@ -1,9 +1,20 @@
 //! The few userland tools a foundation needs that a Rust coreutils does not provide.
 //!
-//! Arch's `base` metapackage names coreutils, findutils, grep, sed, gawk and tar as the minimum
-//! an installation relies on. Most of that has a memory-safe implementation; a handful of tools do
-//! not, and they are small enough to own rather than import a C implementation for. Each one is a
-//! thin wrapper over a syscall, which is what the original is too.
+//! A single multi-call binary: it inspects the name it was invoked under (normally a symlink in
+//! `/bin`) and runs the matching applet - `chmod`, `chown`, `sync`, `env`, `id`, `whoami`. Each
+//! applet is a thin wrapper over the corresponding syscall, which is what the original is too;
+//! anything else is refused with status 127.
+//!
+//! It is built static so a foundation carries no C library, and the builder installs it as
+//! `bin/dome-userland` with applet links. It does not aim to replace coreutils: the rest of a
+//! base comes from the tools a recipe names or from a distribution base.
+//!
+//! # Usage
+//!
+//! ```text
+//! ln -s dome-userland chmod && ./chmod 755 file
+//! dome-userland id
+//! ```
 
 use std::io::Write;
 

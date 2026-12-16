@@ -1,3 +1,24 @@
+//! Read-only probing of a Linux host, from `/` or a fixture root.
+//!
+//! `ProbeRoot` is where the probes look: `ProbeRoot::host()` is `/`; `ProbeRoot::new(path)` is a
+//! fake host used by tests (`dome doctor --fixtures`). `HostReport::probe_root` fills a report
+//! from procfs, sysfs and the executable path, and `probe_host` is the same over `/`.
+//!
+//! The report is data, not a verdict: `PlatformReport`, `VirtualizationReport`, `IommuReport`,
+//! `VfioReport`, `CgroupReport`, `SecurityReport`, `NetworkReport`, `AssemblerReport`,
+//! `DeviceReport` (with `dome_device::DeviceCandidate`s) and `ConfidentialReport`. `to_toml`
+//! emits schema version 1 as a stable contract; `to_human_text` is the operator view. Nothing
+//! here changes host state or requires privilege.
+//!
+//! # Example
+//!
+//! ```no_run
+//! use dome_host_linux::HostReport;
+//!
+//! let report = HostReport::probe_host();
+//! println!("{}", report.to_toml());
+//! ```
+
 use std::env;
 use std::ffi::OsString;
 use std::fs;

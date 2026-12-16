@@ -1,3 +1,24 @@
+//! The guest side of the sentinel: protocol, session, freeze and vsock transport.
+//!
+//! `SentinelContract` announces a protocol version and the capabilities this guest implements
+//! (`SentinelCapability`, one bit each). The `protocol` module defines the framed messages a
+//! chamber and its host exchange: a little-endian `u16` type, `u32` length and payload; no
+//! transport is named in the encoding. `sentinel` runs the guest session over any
+//! `Read + Write`: announce, heartbeat, answer freeze requests, stop on shutdown. `freeze` is
+//! the `/data` flush-and-`FIFREEZE` helper, and `vsock` connects to the host over virtio-vsock
+//! (CID 2).
+//!
+//! The binary is `dome-sentinel` (see `bin/dome-sentinel.rs`): vsock by default, `--transport
+//! stdio` for tests and virtio-serial fallbacks. The host side lives in
+//! `dome_supervisor::sentinel`. Telemetry is advisory: a compromised chamber can lie, so the
+//! host treats every message as a hint (see `docs/sentinel.md`).
+//!
+//! # Example
+//!
+//! ```text
+//! dome-sentinel --transport stdio --interval-ms 1000
+//! ```
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum SentinelCapability {
     FilesystemFreeze,

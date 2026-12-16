@@ -1,12 +1,21 @@
 //! The smallest useful PID 1.
 //!
-//! This is the init a foundation gets when it does not ask for a service manager: mount nothing
-//! it does not need, print something so a boot can be observed, and either hand over to the
-//! workload or stay alive.
+//! A foundation's init: mount devtmpfs, the chamber's disk at `/data` when `/dev/vda` is
+//! present, and the 9p share at `/work` (or the path in `/etc/dome/share`) when one was given;
+//! then assume the identity recorded in `/etc/dome/user`. It runs what `/etc/dome/bootstrap`
+//! names (package installation with mise), runs the optional fetch probe, and finally either
+//! execs the workload (`/workload` or argv[1]) with a working console or stays alive.
 //!
 //! It is deliberately tiny and statically linked. The kernel's own documentation lists missing
-//! library dependencies as a way init fails to start, and a static binary cannot fail that way.
-//! It also means a foundation containing this file needs no C library at all.
+//! library dependencies as a way init fails to start, and a static binary cannot fail that way;
+//! a foundation containing this file needs no C library at all. Console handling matters here:
+//! devtmpfs is mounted by init, so init opens `/dev/console` for the process it hands over to.
+//!
+//! # Usage
+//!
+//! ```text
+//! dome-init [workload]
+//! ```
 
 use std::io::Write;
 use std::path::Path;

@@ -1,10 +1,35 @@
-//! Cryptographic primitives for Dome.
+//! Cryptographic primitives for Dome, and only primitives.
 //!
-//! Every operation here is a standard, reviewed primitive. Nothing in this crate invents a
-//! cipher, a mode, a KDF or a signature scheme: a custom file format is packaging, and
-//! packaging must not replace cryptography (`.rules/security.md`).
+//! Every operation here is a standard, reviewed construction wrapped, not invented: AES-256-GCM,
+//! SHA-256, Ed25519, X25519 and HKDF-SHA256 come from `aws-lc-rs`; ML-KEM-768 and ML-DSA-65 come
+//! from its `kem` and `signature` modules; file-key wrapping with a recipient uses the `age`
+//! X25519 format. This crate knows nothing about the `.dome` container or the sealed disk: it
+//! takes bytes and returns bytes. The crate's `SECURITY.md` lists every primitive, its source
+//! crate, and what the key model does and does not protect.
 //!
-//! This crate knows nothing about the `.dome` container. It takes bytes and returns bytes.
+//! The surface groups into four jobs:
+//!
+//! - symmetric sealing: `seal_chunk`/`unseal_chunk` prepend a fresh nonce, while `seal_with_nonce`
+//!   and `unseal_with_nonce` take a caller-supplied nonce so a container can store it;
+//! - digests: `sha256` and the streaming `Sha256`;
+//! - signatures: `generate_signing_keypair`, `signing_key_from_pkcs8`, `sign_manifest`,
+//!   `verify_manifest` (Ed25519), and the `pq` module's dual Ed25519 + ML-DSA-65 signatures;
+//! - key wrapping: `wrap_file_key`/`unwrap_file_key` (age X25519) and the `pq` module's
+//!   X25519 + ML-KEM-768 hybrid wrapping per RFC 10024.
+//!
+//! `CryptoError` is the one error type; a failed authentication is
+//! `CryptoError::AuthenticationFailed`, never partial plaintext.
+//!
+//! # Example
+//!
+//! ```no_run
+//! use dome_crypto::{generate_file_key, seal_chunk, unseal_chunk};
+//!
+//! let key = generate_file_key().expect("the system random source is available");
+//! let sealed = seal_chunk(b"payload", &key).expect("sealing succeeds");
+//! let plain = unseal_chunk(&sealed, &key).expect("the tag verifies");
+//! assert_eq!(plain.as_slice(), b"payload".as_slice());
+//! ```
 
 pub mod pq;
 

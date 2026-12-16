@@ -1,3 +1,22 @@
+//! Plugin contracts: what a plugin declares and what a host may ask it.
+//!
+//! The types here are the contract, not an implementation. `PluginManifest` describes a plugin by
+//! `PluginId`, `PluginVersion`, `PluginKind`, `PluginExecutionMode`, `LicenseTier`,
+//! `PluginCapability` list and `PluginFailureMode`. `TelemetryEvent` is the chamber event a host
+//! offers; `PluginInvocation` pairs it with the plugin id and `LicenseState`; `PluginVerdict`
+//! carries a `PluginDecision` and a reason code. `PluginHost` is the trait a host implements:
+//! `manifest()` and `evaluate(&PluginInvocation)`.
+//!
+//! Everything is data plus that one trait: no plugin loader, process isolation or signing is
+//! implemented here, and a verdict is advice the host must apply under its own policy.
+//!
+//! # Example
+//!
+//! ```text
+//! PluginInvocation { plugin_id, license_state, event }
+//!     -> PluginHost::evaluate(&invocation) -> PluginVerdict
+//! ```
+
 use dome_core::{ChamberId, PortProtocol};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

@@ -1,7 +1,13 @@
 //! Shared helpers for Dome integration tests.
 //!
-//! Every fixture path and sample value used by more than one crate lives here, so a
-//! fixture cannot silently move or change shape behind a test's back.
+//! Every fixture path and sample value used by more than one crate lives here, so a fixture
+//! cannot silently move or change shape behind a test's back. `workspace_root` is resolved at
+//! compile time; `test_fixture_path` and `host_fixture_root` point at `tests/fixtures/` and the
+//! fake Linux host root. `valid_cell_toml` and the invalid variants are embedded with
+//! `include_str!`, `sample_foundation_manifest` builds a reusable manifest, and
+//! `verify_round_trip` asserts a value survives a TOML render/parse cycle.
+//!
+//! This crate is for dev-dependencies only; nothing production depends on it.
 
 use std::fmt::Debug;
 use std::path::PathBuf;
