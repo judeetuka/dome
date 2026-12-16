@@ -61,7 +61,8 @@ fn a_candidate_kernel_meets_what_the_engine_needs() {
         ))
         .expect("init");
 
-    let scratch = std::env::temp_dir().join(format!("dome-conformance-{}", std::process::id()));
+    let scratch =
+        std::env::temp_dir().join(format!("dome-conformance-candidate-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch).expect("scratch");
     let initramfs = scratch.join("initramfs.cpio.gz");

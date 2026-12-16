@@ -118,7 +118,7 @@ fn a_header_round_trips_and_a_foreign_file_is_refused() {
 
 #[test]
 fn a_sealed_file_is_recognised_by_its_magic() {
-    let dir = std::env::temp_dir().join(format!("dome-sealed-magic-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("dome-disk-sealed-magic-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
 

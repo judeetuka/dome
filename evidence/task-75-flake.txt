@@ -1,0 +1,54 @@
+# T75 — test flake under parallel runs
+# recorded: 2026-12-16T18:37:23.318Z
+
+# flaky test: crates/dome-cli/tests/chambers.rs
+#   starting_a_chamber_twice_is_refused_while_it_runs
+# The test already owns its registry root: scratch(name) creates
+#   $TMPDIR/dome-chambers-<test-name>-<pid>, unique per test, removed before and after use.
+# Commit 8778a7d fixed the race: the test waits until list(&dir) reports "running" before
+# asserting a second start is refused (it no longer assumes a spawned process is already
+# registered). No timeout was raised.
+
+# full parallel test binary, run four times:
+# command: cargo test -p dome-cli --test chambers -j1
+running 7 tests
+test an_empty_registry_says_so ... ok
+test a_chamber_asking_for_more_cpus_than_the_engine_describes_is_refused ... ok
+test stopping_an_unknown_chamber_is_an_error ... ok
+test starting_a_chamber_without_a_foundation_fails_before_spawning ... ok
+test a_chamber_is_started_listed_and_stopped ... ok
+test starting_a_chamber_twice_is_refused_while_it_runs ... ok
+test the_chamber_body_boots_a_real_kernel ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.08s
+# repeat runs 2-4 (cargo test -j1): 7 passed; 0 failed each, 3.06s each
+
+# temp_dir() audit of crates/*/tests (test code only):
+#   helpers taking a per-test name (scratch(name), TempRoot::new(name), written(name)) or an
+#   AtomicU64 already isolate every test: includes, store, registry, restart, probe_edge_cases,
+#   devicetree, chambers, m6_integration, shell, export_import, foundation_boot,
+#   foundation_build, release, fetch_proof, sealed_disk, ninep, alpine_base, config/share.
+# Remaining pid-only paths were single-test copies of a shared naming convention. They now carry
+# the test name too, so a future test in the same binary cannot collide on the shared pid:
+#   crates/dome-cli/tests/{storage,base,kernel_conformance,net_probe,foundation_contents,
+#     ext2_checker,tls_probe,m7_integration,fetch_diag,share,arm64_boot}.rs
+#   crates/dome-cli/tests/cli_contract.rs (store dirs; ps test now uses a per-test temp root
+#     instead of the shared literal /tmp/dome-ps-empty)
+#   crates/dome-engine/tests/{block,disk_crypto}.rs
+# Untouched per instruction: crates/dome-cli/tests/raspberry_pi_recipe.rs, arm64_recipes.rs.
+# Untouched (other task / outside tests/): crates/dome-engine/tests/m8_integration.rs,
+#   crates/dome-engine/src/platform.rs unit test, crates/dome-engine/src/bin/cage_probe.rs.
+
+# verification:
+#   cargo test -p dome-cli --test cli_contract -j1        21 passed; 0 failed; 0.01s
+#   cargo test -p dome-engine --test block --test disk_crypto -j1
+#       3 passed (block) + 8 passed (disk_crypto); 0 failed
+#   cargo test -p dome-cli --test arm64_boot --test base --test ext2_checker --test fetch_diag \
+#       --test foundation_contents --test kernel_conformance --test m7_integration \
+#       --test net_probe --test share --test storage --test tls_probe --no-run -j1
+#       11 test executables built
+#   cargo test -p dome-cli --test kernel_conformance --test fetch_proof --no-run -j1
+#       both built (after rustfmt wrap)
+#   rustfmt --check on kernel_conformance.rs: clean; git diff --check: clean
+#   (workspace cargo fmt --check still reports pre-existing diffs in files owned by other work:
+#    arm64_recipes.rs, raspberry_pi_recipe.rs, m7_integration.rs pre-existing lines,
+#    dome-config/src/foundation_recipe.rs, dome-engine/src/ninep.rs.)

@@ -9,7 +9,7 @@ use dome_engine::linux::LinuxEngine;
 
 #[test]
 fn a_chamber_reads_a_host_directory_through_the_share() {
-    let dir = std::env::temp_dir().join(format!("dome-share-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("dome-cli-share-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
 

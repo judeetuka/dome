@@ -82,7 +82,7 @@ fn the_fetcher_explains_itself_inside_the_chamber() {
         .expect("resolv");
 
     let archive = image.to_gzip().expect("gzip");
-    let dir = std::env::temp_dir().join(format!("dome-diag-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("dome-diag-fetch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
     let initramfs = dir.join("initramfs.cpio.gz");

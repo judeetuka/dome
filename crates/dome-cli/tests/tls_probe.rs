@@ -12,7 +12,7 @@ use dome_supervisor::user_net::{SocketRelay, UserNetBackend};
 
 #[test]
 fn a_chamber_fetches_over_tls() {
-    let dir = std::env::temp_dir().join(format!("dome-tls-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("dome-tls-fetch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
 

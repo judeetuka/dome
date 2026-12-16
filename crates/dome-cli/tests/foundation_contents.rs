@@ -8,7 +8,7 @@ use dome_cli::foundation_build::{BuildOptions, FOUNDATION_INITRAMFS, build};
 
 #[test]
 fn a_foundation_that_installs_carries_a_userland_and_a_runtime() {
-    let dir = std::env::temp_dir().join(format!("dome-contents-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("dome-contents-installs-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
 

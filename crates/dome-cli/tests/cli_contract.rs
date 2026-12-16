@@ -108,11 +108,14 @@ fn run_without_an_installed_foundation_explains_itself() {
 
 #[test]
 fn ps_on_an_empty_state_directory_says_so() {
-    let output = run(argv(&["ps", "--state", "/tmp/dome-ps-empty"])).expect("ps");
+    let dir = std::env::temp_dir().join(format!("dome-ps-empty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let output = run(argv(&["ps", "--state", dir.to_str().unwrap()])).expect("ps");
     assert!(
         output.contains("no chambers") || output.contains("CHAMBER"),
         "{output}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -224,7 +227,7 @@ fn doctor_toml_declares_a_schema_version() -> TestResult {
 
 #[test]
 fn foundation_list_on_an_empty_store_says_so() {
-    let dir = std::env::temp_dir().join(format!("dome-store-empty-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("dome-store-empty-list-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
 
     let output = run(argv(&[
@@ -239,7 +242,7 @@ fn foundation_list_on_an_empty_store_says_so() {
 
 #[test]
 fn foundation_prune_on_an_empty_store_says_so() {
-    let dir = std::env::temp_dir().join(format!("dome-store-prune-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("dome-store-prune-empty-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
 
     let output = run(argv(&[
@@ -254,7 +257,7 @@ fn foundation_prune_on_an_empty_store_says_so() {
 
 #[test]
 fn foundation_list_reports_what_is_stored() {
-    let dir = std::env::temp_dir().join(format!("dome-store-full-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("dome-store-full-list-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("dir");
 

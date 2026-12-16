@@ -13,7 +13,7 @@ fn the_hosts_own_checker_accepts_what_we_write() {
     let mut image = Cursor::new(vec![0u8; size as usize]);
     ext2::format(&mut image, size, "dome").expect("formatted");
 
-    let dir = std::env::temp_dir().join(format!("dome-ext2-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("dome-ext2-checker-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
 

@@ -24,7 +24,7 @@ fn the_capacity_is_reported_in_sectors() {
 
 #[test]
 fn a_file_backend_reads_after_a_write() {
-    let dir = std::env::temp_dir().join(format!("dome-blk-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("dome-blk-file-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
 

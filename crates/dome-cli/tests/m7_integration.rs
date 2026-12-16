@@ -9,7 +9,7 @@ use dome_engine::linux::LinuxEngine;
 
 #[test]
 fn a_read_only_share_refuses_a_write_from_a_chamber() {
-    let dir = std::env::temp_dir().join(format!("dome-m7-ro-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("dome-m7-ro-share-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
 

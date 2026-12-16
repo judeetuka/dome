@@ -90,7 +90,7 @@ fn an_arm64_foundation_boots_and_runs_our_init() {
         return;
     };
 
-    let dir = std::env::temp_dir().join(format!("dome-arm64-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("dome-arm64-boot-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
 

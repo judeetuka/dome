@@ -7,7 +7,7 @@ use dome_engine::linux::LinuxEngine;
 
 #[test]
 fn a_chamber_writes_to_its_disk_and_the_host_can_read_it() {
-    let dir = std::env::temp_dir().join(format!("dome-storage-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("dome-storage-disk-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
 

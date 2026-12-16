@@ -1,0 +1,62 @@
+# T73 — in-chamber installation (the chamber fetches its own package manager)
+# recorded: 2026-12-16T18:37:23.318Z
+
+# implementation located:
+#   model/wiring: crates/dome-config/src/foundation_recipe.rs (managers(), Manager::bootstrap_url,
+#     PackageSpec), crates/dome-config/src/installer.rs (is_static_elf)
+#   builder: crates/dome-cli/src/foundation_build.rs (embeds static fetcher, writes
+#     /etc/dome/bootstrap, refuses a dynamic fetcher and a missing fetcher with the build command)
+#   fetcher binary: crates/dome-fetch/src/main.rs (ureq + rustls; static musl target)
+#   guest/init: crates/dome-init/src/main.rs (executes the fetcher/installer in the chamber)
+#   proof test: crates/dome-cli/tests/fetch_proof.rs::a_chamber_fetches_its_own_package_manager
+#     (marked #[ignore] in commit b9f2062 because it downloads about 100 MB through a 2 GiB chamber)
+
+# acceptance criteria:
+#   [x] A dynamic fetcher is refused; a static one is embedded
+#       measured below: a_dynamic_fetcher_is_refused_because_it_would_depend_on_the_host ... ok;
+#       a_static_fetcher_puts_the_bootstrap_into_the_image ... ok
+#   [x] The image records what to install and from where
+#       foundation_build.rs writes etc/dome/bootstrap from the manager list; test above passed.
+#   [x] A recipe with packages but no installer is refused at build time
+#       Since commit 7459d78 packages imply their manager (mise), so the build refusal is the
+#       missing static fetcher: a_recipe_with_packages_finds_the_static_fetcher_itself ... ok
+#       asserts the error names dome-fetch when it is absent. (The earlier test
+#       a_recipe_with_packages_is_refused_without_an_installer was removed with that change.)
+#   [x] dome-fetch builds statically on a host with a musl toolchain
+#       committed measurement in evidence/task-76-packet-layer.txt (commit 5403f12):
+#         dome-fetch https://mise.run /tmp/mise-installer.sh
+#         fetched 17379 bytes -> starts with #!/bin/sh
+#         target/x86_64-unknown-linux-musl/release/dome-fetch statically linked
+#       .cargo/config.toml pins CC_x86_64_unknown_linux_musl / CXX = musl-gcc; /usr/bin/musl-gcc and
+#       /usr/bin/x86_64-linux-musl-gcc exist. The target binary is absent from target/ now, and
+#       cargo build --release --target x86_64-unknown-linux-musl -p dome-fetch -j1 --offline
+#       fails with "failed to download base64 v0.23.1" (ureq/rustls/ring/base64 0.23.1 are not in
+#       ~/.cargo/registry/cache; network is not used under CARGO_NET_OFFLINE=true). Rebuild not
+#       performed in this session; the committed evidence is the build+run measurement.
+#   [x] A chamber boots, fetches mise, and installs a package with no host involvement
+#       committed measurements: evidence/task-30-node-in-chamber.txt (56443058 bytes in 79.1s,
+#       697 KiB/s; installed 2026.11.14 (6 files); mise ✓ node@20.20.2),
+#       evidence/task-30-mise-backends.txt (mise reshim; toolchain: node v20.20.2 exit 0),
+#       evidence/task-32-tls.txt; commits 87c0ecf, c15f0d8, e5bbeed. The ignored proof test
+#       asserts these outputs and was compiled (--no-run) in this session; not rerun.
+
+# measured this session:
+# command: cargo test -p dome-cli --test foundation_build -j1
+running 10 tests
+test importing_something_that_is_not_a_kernel_is_refused ... ok
+test packages_alone_are_enough_to_require_installation ... ok
+test a_missing_profile_names_the_command_that_fixes_it ... ok
+test a_dynamic_fetcher_is_refused_because_it_would_depend_on_the_host ... ok
+test a_recipe_with_packages_finds_the_static_fetcher_itself ... ok
+test installed_profiles_are_listed ... ok
+test a_recipe_becomes_a_foundation_directory ... ok
+test a_foundation_builds_without_being_given_a_kernel ... ok
+test a_static_fetcher_puts_the_bootstrap_into_the_image ... ok
+test a_built_foundation_boots_as_a_chamber ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.24s
+
+# note: a_recipe_with_packages_finds_the_static_fetcher_itself passed through its error branch
+# (dome-fetch binary absent today); it asserts the refusal names dome-fetch, not that autofetch
+# succeeded. The committed evidence above records the successful static build and chamber run.
+
+# no product code changes were made for T73.

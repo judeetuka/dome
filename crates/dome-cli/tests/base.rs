@@ -6,7 +6,7 @@ use dome_cli::foundation_build::{BuildOptions, build};
 
 #[test]
 fn a_distribution_base_is_refused_until_it_can_be_merged() {
-    let dir = std::env::temp_dir().join(format!("dome-base-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("dome-base-refused-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
 

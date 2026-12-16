@@ -69,7 +69,7 @@ fn the_kernel_probes_the_network_and_configures_the_address_from_the_command_lin
         .expect("init");
 
     let archive = image.to_gzip().expect("gzip");
-    let dir = std::env::temp_dir().join(format!("dome-netprobe-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("dome-netprobe-address-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch");
     let initramfs = dir.join("initramfs.cpio.gz");
