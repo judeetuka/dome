@@ -66,7 +66,7 @@ api-dev.seal.dome
 api.cell.toml
 ```
 
-Engine-specific disk formats may exist as internal cache files, but users should exchange Dome-native artifacts. The format may be custom; the cryptography must use reviewed primitives.
+Engine-specific disk formats may exist as internal cache files, but the artifact users exchange is a Dome-native foundation. A foundation is portable across host operating systems within one CPU architecture (never across architectures). A seal is not portable: `.seal.dome` is local cache for the same engine, host implementation and architecture, and must not be treated as a distributable artifact. The format may be custom; the cryptography must use reviewed primitives.
 
 ## Apertures
 

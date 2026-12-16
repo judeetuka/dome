@@ -1,0 +1,92 @@
+# T66 - Seal portability + artifact size budget spec
+
+# Scope
+Modified:
+  README.md
+  .rules/images.md
+Added:
+  crates/dome-cli/tests/size_budget.rs
+  evidence/task-66-seal-portability.txt (this file)
+Not modified:
+  crates/dome-image/SECURITY.md - already carried the portability matrix and the seal
+  non-portability statement (see "Deliverable 1" below), so no edit was needed.
+  No crate source, no other docs, no Cargo.toml was touched. No git add/commit was run.
+
+# Deliverable 1 - crates/dome-image/SECURITY.md
+Confirmed present; no change made.
+- Line 188: "## Seals are not portable across engines, hosts or architectures".
+- Line 198: "The portability matrix (see `PLAN.md` Revision 2 section 5)" with the
+  matrix table: x86_64/aarch64 foundations, `.cell.toml` portable; `.seal.dome`
+  "Not portable: same engine, same host, same architecture. Local cache."
+- The preceding text states: "Treat a seal as local cache, never as a distributable
+  artifact" and "engine-locked, host-locked and architecture-locked"; foundations are
+  portable across host OS within one CPU architecture. This matches T66.
+
+# Deliverable 2 - README.md
+Replaced the artifact-exchange sentence in "## Foundation format" with:
+
+  Engine-specific disk formats may exist as internal cache files, but the artifact users
+  exchange is a Dome-native foundation. A foundation is portable across host operating
+  systems within one CPU architecture (never across architectures). A seal is not portable:
+  `.seal.dome` is local cache for the same engine, host implementation and architecture, and
+  must not be treated as a distributable artifact. The format may be custom; the cryptography
+  must use reviewed primitives.
+
+This narrows exchange to foundations and explicitly says seals are not transferable.
+
+# Deliverable 3 - .rules/images.md
+Added three sections after the container-format list:
+- "## Compression and encryption": compress before encrypting, never the reverse; any
+  compression happens before the `.dome` encryption envelope.
+- "## Portability": foundations portable across host OS within one CPU architecture; seals
+  portable to nothing (engine, host implementation, device layout, architecture); `.cell.toml`
+  blueprints portable text.
+- "## Size budget": the Revision 2 section 4 table (minimal 10-20 MiB, developer 250-400 MiB,
+  `.cell.toml` under 4 KiB, seal 10-40% of guest RAM once compressed), the hard 25 MiB minimal
+  limit enforced by crates/dome-cli/tests/size_budget.rs, and that seals dominate disk usage.
+
+# Deliverable 4 - crates/dome-cli/tests/size_budget.rs
+New integration test `a_minimal_foundation_is_under_the_size_budget`:
+- Resolves the installed `dome-minimal` kernel profile via dome_cli::kernel::resolve, and the
+  static dome-init via dome_cli::foundation_build::default_init().
+- If either is absent it prints an explicit `skipping: ...` line and returns without asserting.
+- Otherwise writes a temp recipe containing only [foundation] name="dome/minimal",
+  init="sentinel", static_linking=true (default base, no share), builds with BuildOptions
+  (kernel, temp kernel_root, default fetcher, shell root), then measures vmlinuz and
+  initramfs.cpio.gz.
+- Asserts the report kernel:/initramfs:/total: byte counts match the measured files and their
+  sum, and that the total is strictly less than 25 MiB (26,214,400 bytes).
+
+# Commands run and measured output
+Environment: HOME=/home/iam, PATH=/home/iam/.cargo/bin:/usr/local/bin:/usr/bin:/bin,
+CARGO_NET_OFFLINE=true, cwd = repository root, -j2 as instructed.
+
+$ cargo test -p dome-cli --test size_budget -j2 -- --nocapture
+   Compiling dome-cli v0.1.0 (/home/iam/devcode/projects/playground/dome/crates/dome-cli)
+    Finished `test` profile [optimized + debuginfo] target(s) in 0.97s
+warning: the following packages contain code that will be rejected by a future version of Rust: proc-macro-error2 v2.0.1
+     Running tests/size_budget.rs (target/debug/build/dome-cli/b92aafdab1f4f232/out/size_budget-b92aafdab1f4f232)
+
+running 1 test
+test a_minimal_foundation_is_under_the_size_budget ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+Recorded measurements (also printed by the test):
+  vmlinuz:     11,330,560 bytes (10.81 MiB)
+  initramfs:      598,228 bytes (0.57 MiB)
+  total:       11,928,788 bytes (11.38 MiB)
+  budget:      26,214,400 bytes (25.00 MiB)
+  headroom:    14,285,612 bytes (13.62 MiB)
+Status: PASS. The actual total (11.38 MiB) is under the 25 MiB budget and within the
+10-20 MiB realistic range in Revision 2 section 4; no over-budget number to report.
+
+Also checked:
+$ rustfmt --check --edition 2024 crates/dome-cli/tests/size_budget.rs  -> exit 0
+
+Notes:
+- The 598,228-byte initramfs embeds dome-init (520,888 bytes) and the small base entries;
+  the 11,330,560-byte vmlinuz is the installed dome-minimal kernel profile copy.
+- The size budget test only asserts the minimal foundation; the developer foundation
+  250-400 MiB row is documented in .rules/images.md but has no dedicated build test (T66
+  acceptance asks only for the minimal-foundation budget assertion).
